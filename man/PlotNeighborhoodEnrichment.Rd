@@ -6,7 +6,8 @@
 \usage{
 PlotNeighborhoodEnrichment(
   enrich,
-  sig_levels = c(`***` = 0.001, `**` = 0.01, `*` = 0.05)
+  sig_levels = c(`***` = 0.001, `**` = 0.01, `*` = 0.05),
+  value = c("z", "log2oe")
 )
 }
 \arguments{
@@ -14,13 +15,18 @@ PlotNeighborhoodEnrichment(
 
 \item{sig_levels}{Named thresholds for significance stars. Default
 \code{c(`***` = 0.001, `**` = 0.01, `*` = 0.05)}.}
+
+\item{value}{Which quantity to draw: \code{"z"} (default) or
+\code{"log2oe"}. Stars come from \code{padj} either way. Use
+\code{"log2oe"} when comparing panels from samples of different size,
+since \code{z} grows with cell number and \code{log2oe} does not.}
 }
 \value{
 A \code{ggplot} object.
 }
 \description{
 Cell-type x cell-type diverging heatmap of \code{\link{NeighborhoodEnrichment}}'s
-z-score matrix, with significance stars drawn from \code{padj} -- the
+results, with significance stars drawn from \code{padj} -- the
 same visual convention as \code{\link{plotNicheCoExpress}}. Red =
 neighboring more than the permutation null predicts, blue = less.
 }
@@ -28,6 +34,9 @@ neighboring more than the permutation null predicts, blue = less.
 \dontrun{
 enrich <- NeighborhoodEnrichment(obj, group.by = "cell_type", k = 10)
 PlotNeighborhoodEnrichment(enrich)
+
+# Comparable between animals of different cell density
+PlotNeighborhoodEnrichment(enrich, value = "log2oe")
 }
 }
 \seealso{

@@ -36,7 +36,15 @@
 #' @keywords internal
 #' @noRd
 .future_backend <- function(verbose = TRUE) {
-  use_multicore <- isTRUE(future::supportsMulticore())
+  # Wrapped in tryCatch because future::supportsMulticore() is a deprecated
+  # re-export of parallelly::supportsMulticore(), and parallelly's
+  # deprecation warner has been observed to *error* ("variable names are
+  # limited to 10000 bytes") when the calling frame holds a very large
+  # deparsed call -- e.g. a Seurat object substituted into a call by
+  # do.call(). Falling back to multisession costs speed; letting a
+  # deprecation notice abort a long parallel run costs the whole job.
+  use_multicore <- isTRUE(tryCatch(future::supportsMulticore(),
+                                   error = function(e) FALSE))
   if (isTRUE(verbose)) {
     # Cheap and easy to check after the fact via system.time()/elapsed-time
     # comparisons (as happened while diagnosing the two-week multisession

@@ -370,6 +370,103 @@ test_that("PseudobulkDE correctly splits sample/condition when a condition label
   expect_setequal(setdiff(colnames(res$normalized_counts), "gene"), samples)
 })
 
+test_that("PseudobulkDE handles condition labels that contain underscores", {
+  # Regression test: AggregateExpression() rewrites "_" -> "-" inside each
+  # group.by value, so a condition level "WT_4mo" came back as "WT-4mo" in
+  # agg_obj@meta.data while ident_1/ident_2 (and the default contrast) still
+  # held the caller's raw "WT_4mo". factor(condition_ids, levels = c(ident_2,
+  # ident_1)) therefore matched nothing and coldata$condition was entirely
+  # NA, so DESeq2 blew up on a design variable with no usable levels. The
+  # sample side of that substitution was already repaired; the condition
+  # side was not. Both sides carry "_" here so the two repairs can't mask
+  # each other.
+  .skip_if_missing("Seurat", "SeuratObject", "DESeq2")
+  set.seed(1)
+  # Same scale as the regex-metacharacter test above and for the same
+  # reason: only 2 samples per condition, so DESeq2's parametric dispersion
+  # fit needs enough genes to trace a stable trend.
+  n_genes      <- 100
+  n_per_sample <- 30
+  # The signal is deliberately confined to a subset of genes. A uniform
+  # shift across every gene (what the fixtures above use, where only column
+  # names are asserted) is exactly what DESeq2's median-of-ratios size
+  # factors normalize away, so it would leave log2FC at ~0 everywhere and
+  # say nothing about direction.
+  de_genes     <- paste0("Gene", 1:20)
+  samples  <- paste0("Donor_", 1:4)
+  cond_map <- setNames(c("WT_4mo", "WT_4mo", "WT_12mo", "WT_12mo"), samples)
+
+  n_total     <- length(samples) * n_per_sample
+  all_ids     <- character(n_total)
+  sample_v    <- character(n_total)
+  condition_v <- character(n_total)
+  counts <- matrix(0, nrow = n_genes, ncol = n_total,
+                   dimnames = list(paste0("Gene", seq_len(n_genes)), NULL))
+
+  for (i in seq_along(samples)) {
+    sp   <- samples[i]
+    cols <- ((i - 1) * n_per_sample + 1):(i * n_per_sample)
+    ids  <- paste0(sp, "_c", seq_len(n_per_sample))
+
+    all_ids[cols]     <- ids
+    sample_v[cols]    <- sp
+    condition_v[cols] <- cond_map[[sp]]
+
+    counts[, cols] <- stats::rpois(n_genes * n_per_sample, lambda = 3)
+    if (cond_map[[sp]] == "WT_4mo") {
+      counts[de_genes, cols] <- stats::rpois(length(de_genes) * n_per_sample,
+                                             lambda = 12)      # 4x up
+    }
+  }
+  colnames(counts) <- all_ids
+  storage.mode(counts) <- "double"
+
+  meta <- data.frame(sample = sample_v, condition = condition_v,
+                     row.names = all_ids, stringsAsFactors = FALSE)
+  obj <- SeuratObject::CreateSeuratObject(counts = methods::as(counts, "CsparseMatrix"), meta.data = meta)
+  SeuratObject::LayerData(obj, assay = "RNA", layer = "data") <- log1p(counts)
+
+  res <- suppressMessages(PseudobulkDE(
+    obj, sample_col = "sample", condition_col = "condition",
+    ident_1 = "WT_4mo", ident_2 = "WT_12mo", verbose = FALSE
+  ))
+
+  expect_true(nrow(res$results) > 0)
+  expect_setequal(setdiff(colnames(res$normalized_counts), "gene"), samples)
+  # ident_1 is the numerator, so the 4x-up genes must land clearly positive
+  # and the rest near zero. An all-NA condition column never reaches DESeq2
+  # at all, and a swapped contrast would flip the sign.
+  lfc <- stats::setNames(res$results$log2FC, res$results$gene)
+  up   <- lfc[intersect(de_genes, names(lfc))]
+  flat <- lfc[setdiff(names(lfc), de_genes)]
+  expect_gt(stats::median(up, na.rm = TRUE), 1)
+  expect_lt(abs(stats::median(flat, na.rm = TRUE)), 0.5)
+})
+
+test_that("PseudobulkDE names an ident that is not a value of condition_col", {
+  # Regression test: a typo'd ident left a single condition level after the
+  # subset, and AggregateExpression() omits a grouping column that has only
+  # one level from the aggregated object's metadata -- so condition_ids came
+  # back zero-length against a full-length sample_ids and the failure
+  # surfaced as data.frame()'s "arguments imply differing number of rows:
+  # 4, 0", which points nowhere near the typo.
+  .skip_if_missing("Seurat", "SeuratObject", "DESeq2")
+  obj <- .make_pseudobulk_obj(seed = 1)
+  expect_error(
+    suppressMessages(PseudobulkDE(
+      obj, sample_col = "sample", condition_col = "condition",
+      ident_1 = "treated", ident_2 = "nonexistent", verbose = FALSE)),
+    "No cells with condition == 'nonexistent'"
+  )
+  # Both wrong -> both named.
+  expect_error(
+    suppressMessages(PseudobulkDE(
+      obj, sample_col = "sample", condition_col = "condition",
+      ident_1 = "nope1", ident_2 = "nope2", verbose = FALSE)),
+    "'nope1' or 'nope2'"
+  )
+})
+
 test_that("PseudobulkDE works when sample_col is literally 'orig.ident' (Seurat-reserved name)", {
   # Regression test: Seurat::AggregateExpression(return.seurat = TRUE)
   # rebuilds the pseudobulk output via CreateSeuratObject() internally,

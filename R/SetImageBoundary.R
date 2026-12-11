@@ -1,49 +1,78 @@
-#' Set Boundary of Images
+#' Set the default boundary of spatial images
 #'
-#' This function changes the default boundary of a spatial Seurat object with multiple images.
+#' Changes the default boundary (e.g. \code{"segmentation"} or
+#' \code{"centroids"}) of every FOV image in a spatial Seurat object -- or in
+#' every object of a list -- so plotting functions such as
+#' \code{ImageDimPlot()} draw that boundary by default.
 #'
-#' @param seurat_obj Seurat object (spatial)
-#' @param boundary Boundary name (e.g. "segmentation" or "centroids")
+#' FOVs that don't have the requested boundary are left unchanged, with a
+#' warning naming the FOV (and, for a list, the object). Objects without any
+#' images are returned unchanged with a warning.
+#'
+#' @param seurat_obj A spatial Seurat object, or a (optionally named) list of
+#'   them (e.g. one per section).
+#' @param boundary Boundary name (e.g. \code{"segmentation"} or
+#'   \code{"centroids"}). See \code{SeuratObject::Boundaries()} for the
+#'   boundaries an image has.
 #' @param verbose Message progress. Default \code{TRUE}.
-#' @return a Seurat object
+#' @return The Seurat object, or -- when \code{seurat_obj} is a list -- the
+#'   list of objects with the same names.
 #' @examples
 #' \dontrun{
 #' xenium <- SetImageBoundary(xenium, "segmentation")
+#'
+#' # A list of per-section objects
+#' sections <- SetImageBoundary(sections, "segmentation")
 #' }
 #' @export
 SetImageBoundary <- function(seurat_obj, boundary, verbose = TRUE) {
-  .assert_seurat(seurat_obj, "seurat_obj")
+  parsed <- .as_seurat_list(seurat_obj, "seurat_obj")
   if (!is.character(boundary) || length(boundary) != 1 || !nzchar(boundary)) {
     stop("`boundary` must be a single non-empty string (e.g. 'segmentation' or 'centroids').")
   }
+  objs <- parsed$objs
 
-  fovs <- Seurat::Images(seurat_obj)
+  if (parsed$was_single) {
+    return(.set_image_boundary_one(objs[[1]], boundary, verbose))
+  }
+
+  labels <- .list_labels(objs)
+  out <- lapply(seq_along(objs), function(i) {
+    .set_image_boundary_one(objs[[i]], boundary, verbose,
+                            who = paste0("[", labels[i], "] "))
+  })
+  names(out) <- names(objs)
+  out
+}
+
+# Single-object worker for SetImageBoundary(). `who` prefixes messages and
+# warnings with the object's name when processing a list.
+#' @keywords internal
+#' @noRd
+.set_image_boundary_one <- function(obj, boundary, verbose = TRUE, who = "") {
+  fovs <- SeuratObject::Images(obj)
   if (length(fovs) == 0) {
-    warning("`seurat_obj` has no images in seurat_obj@images -- nothing to set.")
-    return(seurat_obj)
+    warning(who, "Object has no images in @images -- nothing to set.", call. = FALSE)
+    return(obj)
   }
   if (isTRUE(verbose)) {
-    message(sprintf('--- Setting default boundary to "%s" across %d FOVs ---',
-                    boundary, length(fovs)))
+    message(sprintf('%s--- Setting default boundary to "%s" across %d FOV(s) ---',
+                    who, boundary, length(fovs)))
   }
 
   for (fov in fovs) {
-    img <- seurat_obj@images[[fov]]
-    # Boundaries() is exported by SeuratObject, not Seurat (confirmed:
-    # Seurat::Boundaries() errors with "not an exported object").
+    img <- obj@images[[fov]]
     available <- SeuratObject::Boundaries(img)
-
     if (!boundary %in% available) {
-      warning(sprintf(
-        "Boundary '%s' not found in FOV '%s'. Available: %s",
-        boundary, fov, paste(available, collapse = ", ")
-      ))
+      warning(sprintf("%sBoundary '%s' not found in FOV '%s'. Available: %s",
+                      who, boundary, fov, paste(available, collapse = ", ")),
+              call. = FALSE)
       next
     }
-
-    Seurat::DefaultBoundary(img) <- boundary
-    seurat_obj@images[[fov]] <- img
+    # The setter is exported by SeuratObject; Seurat only imports it, so
+    # Seurat::`DefaultBoundary<-` errors with "not an exported object".
+    SeuratObject::DefaultBoundary(img) <- boundary
+    obj@images[[fov]] <- img
   }
-
-  return(seurat_obj)
+  obj
 }

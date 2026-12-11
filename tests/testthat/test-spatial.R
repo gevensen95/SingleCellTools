@@ -11,8 +11,9 @@
 # pass. subset_opt() itself is covered below with cleanMolecules = FALSE.
 #
 # CreateATACObjects(Filter), CreateVisiumObjects, LoadXenium2, MakeParseObj,
-# CreateAndIntegrateRNA, detect_fov_edges, detect_tissue_holes,
-# SetImageBoundary, and BuildMultipleNicheAssays are not covered either --
+# CreateAndIntegrateRNA, and BuildMultipleNicheAssays are not covered either --
+# (detect_fov_edges/detect_tissue_holes are covered in test-edges-holes.R,
+# SetImageBoundary at the end of this file) --
 # none of them have custom input-validation logic worth unit-testing in
 # isolation (most have zero stop() calls; Signac/Seurat's own readers do the
 # validating), and real coverage would require actual CellRanger/Space
@@ -970,3 +971,67 @@ test_that("subset_opt subsets a Seurat object and every FOV down to the requeste
     expect_true(all(SeuratObject::Cells(out@images[[img]]) %in% keep_cells))
   }
 })
+
+
+# ============================================================================
+# SetImageBoundary()
+# ============================================================================
+# FOV with two boundaries: centroids (the default) and a square
+# "segmentation" polygon around each cell.
+.make_two_boundary_obj <- function(fov = "fov1", n = 30, seed = 1) {
+  set.seed(seed)
+  cells <- paste0(fov, "_c", seq_len(n))
+  cx <- stats::runif(n, 0, 100); cy <- stats::runif(n, 0, 100)
+  cents <- data.frame(x = cx, y = cy, cell = cells)
+  polys <- do.call(rbind, lapply(seq_len(n), function(i) {
+    data.frame(cell = cells[i],
+               x = cx[i] + c(-1, 1, 1, -1, -1),
+               y = cy[i] + c(-1, -1, 1, 1, -1))
+  }))
+  counts <- matrix(1, nrow = 5, ncol = n, dimnames = list(paste0("Gene", 1:5), cells))
+  obj <- SeuratObject::CreateSeuratObject(counts = methods::as(counts, "CsparseMatrix"),
+                                          assay = "RNA")
+  obj[[fov]] <- SeuratObject::CreateFOV(
+    coords = list(centroids    = SeuratObject::CreateCentroids(cents),
+                  segmentation = SeuratObject::CreateSegmentation(polys)),
+    assay = "RNA", key = paste0(fov, "_"))
+  obj
+}
+
+test_that("SetImageBoundary sets the default boundary on a single object", {
+  .skip_if_missing("Seurat", "SeuratObject")
+  obj <- .make_two_boundary_obj()
+  expect_equal(SeuratObject::DefaultBoundary(obj@images$fov1), "centroids")
+  out <- suppressMessages(SetImageBoundary(obj, "segmentation"))
+  expect_s4_class(out, "Seurat")
+  expect_equal(SeuratObject::DefaultBoundary(out@images$fov1), "segmentation")
+})
+
+test_that("SetImageBoundary accepts a list and keeps its names", {
+  .skip_if_missing("Seurat", "SeuratObject")
+  lst <- list(a = .make_two_boundary_obj("fovA"), b = .make_two_boundary_obj("fovB", seed = 2))
+  out <- suppressMessages(SetImageBoundary(lst, "segmentation"))
+  expect_named(out, c("a", "b"))
+  expect_equal(SeuratObject::DefaultBoundary(out$a@images$fovA), "segmentation")
+  expect_equal(SeuratObject::DefaultBoundary(out$b@images$fovB), "segmentation")
+})
+
+test_that("SetImageBoundary warns, naming the object, when a boundary is missing", {
+  .skip_if_missing("Seurat", "SeuratObject")
+  lst <- list(a = .make_two_boundary_obj("fovA"), b = .make_spatial_obj())  # b: centroids only
+  w <- testthat::capture_warnings(out <- suppressMessages(SetImageBoundary(lst, "segmentation")))
+  expect_true(any(grepl("[b] Boundary 'segmentation' not found in FOV 'fov1'", w, fixed = TRUE)))
+  expect_equal(SeuratObject::DefaultBoundary(out$b@images$fov1), "centroids")   # unchanged
+  expect_equal(SeuratObject::DefaultBoundary(out$a@images$fovA), "segmentation")
+})
+
+test_that("SetImageBoundary validates its inputs", {
+  .skip_if_missing("Seurat", "SeuratObject")
+  expect_error(SetImageBoundary("x", "segmentation"), "Seurat")
+  expect_error(SetImageBoundary(.make_two_boundary_obj(), c("a", "b")), "single non-empty string")
+  no_img <- SeuratObject::CreateSeuratObject(
+    counts = methods::as(matrix(1, 3, 3, dimnames = list(paste0("G", 1:3), paste0("c", 1:3))),
+                         "CsparseMatrix"))
+  expect_warning(SetImageBoundary(no_img, "segmentation", verbose = FALSE), "no images")
+})
+

@@ -2,25 +2,40 @@
 % Please edit documentation in R/SetImageBoundary.R
 \name{SetImageBoundary}
 \alias{SetImageBoundary}
-\title{Set Boundary of Images}
+\title{Set the default boundary of spatial images}
 \usage{
 SetImageBoundary(seurat_obj, boundary, verbose = TRUE)
 }
 \arguments{
-\item{seurat_obj}{Seurat object (spatial)}
+\item{seurat_obj}{A spatial Seurat object, or a (optionally named) list of
+them (e.g. one per section).}
 
-\item{boundary}{Boundary name (e.g. "segmentation" or "centroids")}
+\item{boundary}{Boundary name (e.g. \code{"segmentation"} or
+\code{"centroids"}). See \code{SeuratObject::Boundaries()} for the
+boundaries an image has.}
 
 \item{verbose}{Message progress. Default \code{TRUE}.}
 }
 \value{
-a Seurat object
+The Seurat object, or -- when \code{seurat_obj} is a list -- the
+list of objects with the same names.
 }
 \description{
-This function changes the default boundary of a spatial Seurat object with multiple images.
+Changes the default boundary (e.g. \code{"segmentation"} or
+\code{"centroids"}) of every FOV image in a spatial Seurat object -- or in
+every object of a list -- so plotting functions such as
+\code{ImageDimPlot()} draw that boundary by default.
+}
+\details{
+FOVs that don't have the requested boundary are left unchanged, with a
+warning naming the FOV (and, for a list, the object). Objects without any
+images are returned unchanged with a warning.
 }
 \examples{
 \dontrun{
 xenium <- SetImageBoundary(xenium, "segmentation")
+
+# A list of per-section objects
+sections <- SetImageBoundary(sections, "segmentation")
 }
 }

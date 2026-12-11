@@ -1,4 +1,4 @@
-# SingleCellTools (development version)
+# SingleCellTools 2.9
 
 ## New functions
 
@@ -14,6 +14,47 @@
   Needs the `dbscan` package (Suggests).
 
 ## Changes
+
+- `NeighborhoodEnrichment()` gains five additions, all opt-in: with default
+  arguments it returns exactly what 2.8 returned, for the same `seed` and
+  `workers`.
+
+  - `strata` (character vector of metadata columns, default `NULL`)
+    restricts each permutation to cells sharing a stratum — the interaction
+    of those columns, within each FOV. The unstratified null shuffles
+    across the whole FOV, so enrichment that merely follows anatomy (grey
+    versus white matter, cortex versus medulla) dominates the result;
+    stratifying holds that structure fixed so the test measures only what
+    sits on top of it. Neighbour indices are unchanged. Cells whose stratum
+    is `NA` keep their label in every permutation and stay in the neighbour
+    graph; their count is reported in a message. Singleton strata are
+    allowed.
+  - `max_dist` (default `Inf`) drops neighbour slots farther than this from
+    the focal cell, in the coordinate units of the images, so a cell at the
+    edge of one tissue section stops counting neighbours on a different
+    section in the same FOV. `n_dropped_pairs` reports how many slots went.
+  - `log2oe`, `log2((observed + 1) / (expected + 1))`, is returned as a
+    matrix and as a `results` column. Unlike `z` it does not grow with cell
+    number, so it can be compared between animals or groups that differ in
+    cell density.
+  - `per_fov = TRUE` adds `per_fov_results`, one row per (FOV, focal,
+    neighbor) with that FOV's own `observed`, `expected`, `z`, `log2oe`,
+    `n_focal` and `n_neighbor`, computed from the permutations already
+    drawn rather than a second draw. Summing `observed` and `expected` over
+    a chosen set of FOVs reproduces the pooled matrices, so one call per run
+    now gives per-section-column results.
+  - `n_cells`, a named integer vector of cells per label over the requested
+    FOVs after dropping `NA` labels.
+
+  The new arguments are appended to the signature rather than placed beside
+  the arguments they relate to, so no existing positional call changes
+  meaning, and `log2oe` is appended to `results` rather than slotted in
+  beside `z`.
+
+- `PlotNeighborhoodEnrichment()` gains `value = c("z", "log2oe")`, drawing
+  the chosen matrix with the legend labelled to match. Significance stars
+  still come from `padj`. A result from before this release has no `log2oe`
+  column and now says so rather than failing obscurely.
 
 - `detect_fov_edges()` and `detect_tissue_holes()` accept a list of Seurat
   objects as well as a single object, and return the same shape (names
@@ -31,6 +72,48 @@
   default `"hole_layer"`) and, when both columns exist, shows how many
   spots per sample survive both filters. Set either argument to `NULL` to
   skip its section.
+
+- `SetImageBoundary()` errored on any object with images: it called
+  `Seurat::DefaultBoundary<-`, which Seurat imports from SeuratObject but
+  never exported. It now uses `SeuratObject::DefaultBoundary<-`. It also
+  accepts a list of Seurat objects (same shape returned, names kept), and
+  warnings for FOVs lacking the requested boundary name the object.
+
+- `detect_tissue_holes()`'s `exclude_gene` now accepts several genes
+  (e.g. `c("Pecam1", "Cdh5")`); each cell is scored by its mean across
+  them before binning. One endothelial marker alone is often too sparse in
+  a Visium or Xenium panel to clear the cutoff on a given vessel ring.
+  There is still no default marker, and `NULL` still means every hole is
+  treated as a tear — on any tissue with vessel or duct lumens (liver
+  central and portal veins, kidney tubules) set `exclude_gene`, or those
+  lumens cost you their border spots. The error for an absent gene now
+  names every missing symbol rather than only the first, and a
+  non-character `exclude_gene` is rejected up front.
+
+## Bug fixes
+
+- `PseudobulkDE()` produced an all-`NA` condition column whenever a level
+  of `condition_col` contained an underscore (e.g. `"WT_4mo"`).
+  `AggregateExpression()` rewrites `_` to `-` inside each `group.by`
+  value, so the labels read back from the aggregated object
+  (`"WT-4mo"`) no longer matched the caller's `ident_1` / `ident_2`, and
+  `factor(..., levels = c(ident_2, ident_1))` matched nothing. DESeq2 then
+  failed on a design variable with no usable levels, with a message
+  pointing nowhere near the cause. The sample labels were already repaired;
+  the condition labels now are too, so raw labels reach `coldata`, the
+  default `contrast` and the pseudobulk column names. A mismatch that
+  survives both repairs now raises a named error instead of reaching DESeq2.
+  Workarounds that avoided underscores in condition labels are unaffected.
+
+- `PseudobulkDE()` now checks up front that both `ident_1` and `ident_2`
+  are values of `condition_col`, naming the ones that aren't. A typo'd
+  ident previously left a single condition level after subsetting, and
+  `AggregateExpression()` omits a one-level grouping column from the
+  aggregated object's metadata -- so the condition vector came back empty
+  against a full-length sample vector and the failure surfaced as
+  `arguments imply differing number of rows: n, 0` from `data.frame()`,
+  pointing nowhere near the typo. In multi-cluster mode such a cluster is
+  still skipped, now with a message that says why.
 
 ## Seurat 6 compatibility
 

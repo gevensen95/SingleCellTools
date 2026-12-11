@@ -108,3 +108,63 @@ test_that("detect_tissue_holes names the object when exclude_gene is missing fro
   expect_error(suppressWarnings(suppressMessages(
     detect_tissue_holes(list(a = a, b = b), exclude_gene = "Gene20"))), "\\[b\\]")
 })
+
+# ---- detect_tissue_holes(): marker-gene exclusion ---------------------------
+
+# Same geometry as .make_holey_obj(), but the ring of cells bordering the
+# central gap expresses endothelial markers -- i.e. the gap is a vessel
+# lumen, not a tear. This is the case exclude_gene exists for: with it off,
+# every vessel in a liver or kidney section costs its border spots.
+.make_vessel_obj <- function(fov = "grid", markers = c("Pecam1", "Cdh5")) {
+  g <- expand.grid(x = 0:29, y = 0:29)
+  g <- g[!(g$x >= 10 & g$x <= 19 & g$y >= 10 & g$y <= 19), ]
+  g$cell <- paste0(fov, "_c", seq_len(nrow(g)))
+  all_genes <- c(markers, paste0("Gene", 1:3))
+  counts <- matrix(1, nrow = length(all_genes), ncol = nrow(g),
+                   dimnames = list(all_genes, g$cell))
+  # Two-cell-thick collar around the hole's bounding box.
+  near <- g$x >= 8 & g$x <= 21 & g$y >= 8 & g$y <= 21
+  counts[markers, near] <- 50
+  obj <- SeuratObject::CreateSeuratObject(
+    counts = methods::as(counts, "CsparseMatrix"), assay = "RNA")
+  SeuratObject::LayerData(obj, assay = "RNA", layer = "data") <- log1p(counts)
+  obj[[fov]] <- SeuratObject::CreateFOV(
+    coords = list(centroids = SeuratObject::CreateCentroids(g[, c("x", "y", "cell")])),
+    type = "centroids", assay = "RNA", key = paste0(fov, "_"))
+  obj
+}
+
+test_that("detect_tissue_holes skips a hole whose border expresses exclude_gene", {
+  .skip_if_missing("Seurat", "SeuratObject")
+  obj <- .make_vessel_obj()
+  # Filter off (the default): the lumen reads as a tear and its border
+  # cells get flagged -- which is what drops vessel-adjacent spots.
+  bare <- suppressMessages(detect_tissue_holes(obj, n_iterations = 1))
+  expect_true(any(bare$hole_layer > 0))
+  # Filter on: recognised as anatomy, nothing flagged.
+  excl <- suppressMessages(detect_tissue_holes(
+    obj, exclude_gene = c("Pecam1", "Cdh5"), n_iterations = 1))
+  expect_true(all(excl$hole_layer == 0))
+})
+
+test_that("detect_tissue_holes gives the same answer for one gene and a vector", {
+  # Backward compatibility for the single-gene path after exclude_gene
+  # gained vector support (FetchData now returns a data frame that gets
+  # row-averaged rather than a single column pulled out by name).
+  .skip_if_missing("Seurat", "SeuratObject")
+  obj <- .make_vessel_obj()
+  one <- suppressMessages(detect_tissue_holes(
+    obj, exclude_gene = "Pecam1", n_iterations = 1))
+  two <- suppressMessages(detect_tissue_holes(
+    obj, exclude_gene = c("Pecam1", "Cdh5"), n_iterations = 1))
+  expect_equal(one$hole_layer, two$hole_layer)
+})
+
+test_that("detect_tissue_holes names every missing gene and rejects a non-character exclude_gene", {
+  .skip_if_missing("Seurat", "SeuratObject")
+  obj <- .make_vessel_obj()
+  expect_error(suppressMessages(detect_tissue_holes(
+    obj, exclude_gene = c("Pecam1", "Nope1", "Nope2"))), "'Nope1', 'Nope2'")
+  expect_error(detect_tissue_holes(obj, exclude_gene = 1), "character vector")
+  expect_error(detect_tissue_holes(obj, exclude_gene = character(0)), "character vector")
+})
