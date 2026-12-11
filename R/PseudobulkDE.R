@@ -213,6 +213,23 @@ PseudobulkDE <- function(obj,
     md  <- obj@meta.data
   }
 
+  # Both arms of the contrast have to be represented. Without this check a
+  # typo'd ident leaves a single condition level after the subset below, and
+  # AggregateExpression() then omits that grouping column from the
+  # aggregated object's metadata entirely -- so `condition_ids` comes back
+  # zero-length against a full-length `sample_ids` and the failure surfaces
+  # much later as "arguments imply differing number of rows: n, 0" from
+  # data.frame(), which says nothing about the real cause.
+  absent <- setdiff(c(ident_1, ident_2),
+                    unique(as.character(md[[condition_col]])))
+  if (length(absent)) {
+    stop("No cells with ", condition_col, " == ",
+         paste0("'", absent, "'", collapse = " or "),
+         ". Values present: ",
+         paste(utils::head(sort(unique(as.character(md[[condition_col]]))), 10),
+               collapse = ", "), ".")
+  }
+
   # Restrict to the two conditions being contrasted
   keep_cond <- md[[condition_col]] %in% c(ident_1, ident_2)
   if (!any(keep_cond)) {
@@ -300,6 +317,23 @@ PseudobulkDE <- function(obj,
   raw_sample_by_canon <- raw_sample_by_canon[!duplicated(names(raw_sample_by_canon))]
   sample_ids_raw <- unname(raw_sample_by_canon[sample_ids])
 
+  # The same recovery for the CONDITION labels. Without it, a condition
+  # level containing "_" (e.g. "WT_4mo") comes back from
+  # AggregateExpression as "WT-4mo", while `ident_1`/`ident_2` and the
+  # default `contrast` still hold the caller's raw "WT_4mo" -- so
+  # `factor(condition_ids, levels = c(ident_2, ident_1))` below matched
+  # nothing and produced an all-NA condition column, and DESeq2 then failed
+  # on a design variable with no usable levels (or on a contrast naming
+  # levels that don't exist). Sample labels were already repaired above;
+  # conditions were not. Note this is deliberately a SEPARATE vector from
+  # `condition_ids`: the `cells_per_pb` key lookup further down compares
+  # canonical-to-canonical and must keep using the canonical form.
+  raw_condition_by_canon <- as.character(md[[condition_col]])
+  names(raw_condition_by_canon) <- .canon_id(raw_condition_by_canon)
+  raw_condition_by_canon <-
+    raw_condition_by_canon[!duplicated(names(raw_condition_by_canon))]
+  condition_ids_raw <- unname(raw_condition_by_canon[condition_ids])
+
   # `colnames(agg)` (and thus `rownames(coldata)`, via `row.names =` below)
   # must be unique per pseudobulk COLUMN -- but a single sample can
   # legitimately contribute a column to *both* condition arms being
@@ -319,16 +353,27 @@ PseudobulkDE <- function(obj,
   col_ids <- sample_ids_raw
   dup_col <- duplicated(col_ids) | duplicated(col_ids, fromLast = TRUE)
   if (any(dup_col)) {
-    col_ids[dup_col] <- paste(col_ids[dup_col], condition_ids[dup_col], sep = "_")
+    col_ids[dup_col] <- paste(col_ids[dup_col], condition_ids_raw[dup_col], sep = "_")
   }
   colnames(agg) <- col_ids
 
   coldata <- data.frame(
     sample    = sample_ids_raw,
-    condition = factor(condition_ids, levels = c(ident_2, ident_1)),
+    condition = factor(condition_ids_raw, levels = c(ident_2, ident_1)),
     row.names = colnames(agg),
     stringsAsFactors = FALSE
   )
+  # Fail loudly rather than handing DESeq2 a design variable full of NAs.
+  # Reachable if a condition label round-trips through AggregateExpression
+  # as something neither raw nor "_"->"-" canonical (i.e. Seurat changed its
+  # sanitization), or if `contrast` named a level not present in the data.
+  if (anyNA(coldata$condition)) {
+    bad <- unique(condition_ids_raw[is.na(coldata$condition)])
+    stop("Could not match pseudobulk condition label(s) [",
+         paste(bad, collapse = ", "), "] to `ident_1`/`ident_2` ('",
+         ident_1, "', '", ident_2, "'). Check that both idents are values ",
+         "of `", condition_col, "`.")
+  }
   # Expose the original condition column name too (in case `design` uses it)
   coldata[[condition_col]] <- coldata$condition
 
