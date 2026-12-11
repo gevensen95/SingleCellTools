@@ -15,6 +15,47 @@
 
 ## Changes
 
+- `NeighborhoodEnrichment()` gains five additions, all opt-in: with default
+  arguments it returns exactly what 2.8 returned, for the same `seed` and
+  `workers`.
+
+  - `strata` (character vector of metadata columns, default `NULL`)
+    restricts each permutation to cells sharing a stratum — the interaction
+    of those columns, within each FOV. The unstratified null shuffles
+    across the whole FOV, so enrichment that merely follows anatomy (grey
+    versus white matter, cortex versus medulla) dominates the result;
+    stratifying holds that structure fixed so the test measures only what
+    sits on top of it. Neighbour indices are unchanged. Cells whose stratum
+    is `NA` keep their label in every permutation and stay in the neighbour
+    graph; their count is reported in a message. Singleton strata are
+    allowed.
+  - `max_dist` (default `Inf`) drops neighbour slots farther than this from
+    the focal cell, in the coordinate units of the images, so a cell at the
+    edge of one tissue section stops counting neighbours on a different
+    section in the same FOV. `n_dropped_pairs` reports how many slots went.
+  - `log2oe`, `log2((observed + 1) / (expected + 1))`, is returned as a
+    matrix and as a `results` column. Unlike `z` it does not grow with cell
+    number, so it can be compared between animals or groups that differ in
+    cell density.
+  - `per_fov = TRUE` adds `per_fov_results`, one row per (FOV, focal,
+    neighbor) with that FOV's own `observed`, `expected`, `z`, `log2oe`,
+    `n_focal` and `n_neighbor`, computed from the permutations already
+    drawn rather than a second draw. Summing `observed` and `expected` over
+    a chosen set of FOVs reproduces the pooled matrices, so one call per run
+    now gives per-section-column results.
+  - `n_cells`, a named integer vector of cells per label over the requested
+    FOVs after dropping `NA` labels.
+
+  The new arguments are appended to the signature rather than placed beside
+  the arguments they relate to, so no existing positional call changes
+  meaning, and `log2oe` is appended to `results` rather than slotted in
+  beside `z`.
+
+- `PlotNeighborhoodEnrichment()` gains `value = c("z", "log2oe")`, drawing
+  the chosen matrix with the legend labelled to match. Significance stars
+  still come from `padj`. A result from before this release has no `log2oe`
+  column and now says so rather than failing obscurely.
+
 - `detect_fov_edges()` and `detect_tissue_holes()` accept a list of Seurat
   objects as well as a single object, and return the same shape (names
   kept). With a list, `fovs` is matched against each object's own images.

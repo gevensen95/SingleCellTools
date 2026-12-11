@@ -17,7 +17,10 @@ NeighborhoodEnrichment(
   niche_prefix = "niche_",
   add_to_meta = TRUE,
   niche_col = "niche",
-  workers = 1
+  workers = 1,
+  strata = NULL,
+  max_dist = Inf,
+  per_fov = FALSE
 )
 }
 \arguments{
@@ -70,6 +73,32 @@ RNG streams rather than the single sequential stream used at
 \code{seed} and \code{workers}, but will not match the
 \code{workers = 1} values exactly. Only worth raising for large
 \code{n_perm} and/or many large FOVs.}
+
+\item{strata}{Character vector of metadata column names, or \code{NULL}
+(the default, which keeps the unstratified null). Within each FOV,
+labels are shuffled only among cells sharing a stratum -- the
+interaction of these columns. Neighbour indices are unaffected. Cells
+whose stratum is \code{NA} in any of the columns keep their label in
+every permutation and stay in the neighbour graph; their number is
+reported in a message. A stratum holding a single cell is allowed;
+that cell keeps its label.}
+
+\item{max_dist}{Maximum neighbour distance, in the coordinate units of
+the images (microns for Xenium / MERSCOPE). \code{Inf} (the default)
+keeps every one of the k neighbours. Neighbour slots farther than this
+are dropped from both observed and permuted counts, which stops a cell
+at the edge of one tissue section counting neighbours on a different
+section in the same FOV. Note that a cell all of whose neighbours are
+dropped still counts in \code{n_cells} but contributes no pairs; with
+\code{assign_niches = TRUE}, its composition is computed from whichever
+neighbours survive.}
+
+\item{per_fov}{Logical; if \code{TRUE}, also return
+\code{per_fov_results}, one row per (FOV, focal, neighbor) computed
+from that FOV's own observed and permuted counts. The permutations are
+the ones already drawn for the pooled statistics, not a second draw.
+Default \code{FALSE}. Holding each FOV's permutation matrices costs
+roughly \code{n_fov * n_types^2 * n_perm} doubles.}
 }
 \value{
 A list with elements:
@@ -80,9 +109,26 @@ cols = neighbor cell type.}
 \item{\code{padj}}{BH-adjusted q-values.}
 \item{\code{observed}}{Pooled observed neighbor-count matrix.}
 \item{\code{expected}}{Pooled permutation-mean count matrix.}
+\item{\code{log2oe}}{Matrix of
+\code{log2((observed + 1) / (expected + 1))}, same dimnames as
+\code{z}. Comparable across samples of different size (see
+Details).}
+\item{\code{n_cells}}{Named integer vector of cells per label over
+the requested FOVs, after dropping \code{NA} labels.}
+\item{\code{strata}}{The \code{strata} column names used, or
+\code{NULL}.}
+\item{\code{n_dropped_pairs}}{Number of neighbour slots dropped by
+\code{max_dist} (0 when \code{max_dist = Inf}).}
 \item{\code{results}}{Long-form data frame with columns
 \code{focal}, \code{neighbor}, \code{observed}, \code{expected},
-\code{z}, \code{p}, \code{padj}, sorted by \code{padj}.}
+\code{z}, \code{p}, \code{padj}, \code{log2oe}, sorted by
+\code{padj}.}
+\item{\code{per_fov_results}}{(only if \code{per_fov = TRUE})
+long-form data frame with columns \code{fov}, \code{focal},
+\code{neighbor}, \code{observed}, \code{expected}, \code{z},
+\code{log2oe}, \code{n_focal}, \code{n_neighbor}. Summing
+\code{observed} and \code{expected} over FOVs reproduces the
+pooled matrices.}
 \item{\code{niche}}{(only if \code{assign_niches = TRUE}) named
 character vector of niche labels, one per cell across all FOVs.}
 \item{\code{composition}}{(only if \code{assign_niches = TRUE})
@@ -117,6 +163,21 @@ returned as \code{$obj} in the result list alongside the stats -- e.g.
 \code{res <- NeighborhoodEnrichment(combined, ...); combined <- res$obj}.
 Cells not covered by any requested FOV (or with an \code{NA}
 \code{group.by} label) get \code{NA} in this column.
+
+\strong{Stratified null (optional).} The default null shuffles labels
+across the whole FOV, so any enrichment that follows anatomy -- grey
+versus white matter, cortex versus medulla -- shows up as a strong
+result even when it says nothing about the comparison of interest.
+Passing \code{strata} restricts each shuffle to cells sharing a stratum,
+so the null keeps that structure fixed and the test asks only whether
+cell types sit together \emph{beyond} it. Strata are formed from the
+interaction of the named metadata columns, within each FOV.
+
+\strong{Comparing across samples.} \code{z} grows with the number of
+cells, so two samples that differ in cell density are not comparable on
+\code{z} even when their neighbourhoods are identical. \code{log2oe},
+\code{log2((observed + 1) / (expected + 1))}, does not have that
+dependence and is the quantity to compare between animals or groups.
 
 \strong{P-value calculation.} Two-sided empirical p-value: for each pair
 (i, j), let \eqn{p_{up} = (1 + \#\{perm_{ij} \ge obs_{ij}\}) /
