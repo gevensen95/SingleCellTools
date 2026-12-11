@@ -18,7 +18,13 @@
 #' that are biologically meaningful gaps (a vessel, a sinusoid) rather
 #' than tears. The function computes the mean expression of
 #' \code{exclude_gene} per tissue bin (a "bin expression vector"), then
-#' decides which holes look like real anatomy:
+#' decides which holes look like real anatomy. \code{exclude_gene} may name
+#' several genes (e.g. \code{c("Pecam1", "Cdh5", "Emcn")}); each cell is
+#' scored by its mean across them before binning, which is the more robust
+#' choice for sparse panels where any single endothelial marker drops out
+#' on a given vessel ring. Averaging (rather than taking the maximum) keeps
+#' one noisy gene from dominating and leaves the cutoff on the same scale
+#' as the single-gene case.
 #' \itemize{
 #'   \item \strong{Data-adaptive thresholding (default).} The bin
 #'     expression vector's quantile at \code{sensitivity} is used as the
@@ -60,12 +66,18 @@
 #'   \code{2.5 * median nearest-neighbor distance} per FOV.
 #' @param min_hole_size Minimum number of contiguous empty bins (4-connected)
 #'   for a hole to count. Default 4.
-#' @param exclude_gene Optional gene symbol. When supplied, holes whose
-#'   bordering tissue bins have a mean expression of this gene above the
-#'   chosen cutoff are skipped (their border cells are not flagged).
-#'   \code{NULL} (default) disables the filter. Examples: \code{"Glul"}
-#'   for liver central veins, \code{"Pecam1"} / \code{"Cdh5"} for
-#'   endothelial-lined vessels.
+#' @param exclude_gene Optional gene symbol, or a character vector of them.
+#'   When supplied, holes whose bordering tissue bins have a mean
+#'   expression above the chosen cutoff are skipped (their border cells are
+#'   not flagged). With several genes, each cell's score is its mean across
+#'   them. \code{NULL} (default) disables the filter, which means every
+#'   hole is treated as a tear -- including vessel and duct lumens, so set
+#'   this on any tissue where those are expected. Examples: \code{"Glul"}
+#'   for liver central veins, \code{c("Pecam1", "Cdh5")} (mouse) or
+#'   \code{c("PECAM1", "CDH5")} (human) for endothelial-lined vessels.
+#'   There is deliberately no default marker: the right gene is
+#'   tissue- and species-specific, and a wrong one silently keeps real
+#'   tears while dropping real anatomy.
 #' @param sensitivity Quantile of the per-bin mean-expression
 #'   distribution to use as the cutoff (only when
 #'   \code{exclude_gene_threshold = NULL}). Default 0.75 — bins above
@@ -91,6 +103,11 @@
 #'
 #' # A list of per-sample Visium objects, before merging
 #' obj_list <- detect_tissue_holes(obj_list, n_iterations = 1)
+#'
+#' # Liver: central and portal veins are lumens, not tears. Without
+#' # exclude_gene every vessel's border spots get flagged and dropped.
+#' obj <- detect_tissue_holes(obj, exclude_gene = c("Pecam1", "Cdh5"),
+#'                            n_iterations = 1)
 #' }
 #' @importFrom Seurat GetTissueCoordinates FetchData DefaultAssay
 #' @importFrom RANN nn2
@@ -112,6 +129,11 @@ detect_tissue_holes <- function(obj,
   if (n_iterations < 1) stop("`n_iterations` must be >= 1.")
   if (sensitivity < 0 || sensitivity > 1) {
     stop("`sensitivity` must be between 0 and 1.")
+  }
+  if (!is.null(exclude_gene) &&
+      (!is.character(exclude_gene) || !length(exclude_gene) ||
+       anyNA(exclude_gene) || !all(nzchar(exclude_gene)))) {
+    stop("`exclude_gene` must be a character vector of gene symbols, or NULL.")
   }
   objs <- parsed$objs
 
@@ -162,21 +184,26 @@ detect_tissue_holes <- function(obj,
 
   use_gene_filter <- !is.null(exclude_gene)
   use_sensitivity <- use_gene_filter && is.null(exclude_gene_threshold)
+  # One label for messages, whether exclude_gene names one gene or several.
+  gene_label <- if (use_gene_filter) paste(exclude_gene, collapse = "+") else ""
 
   if (use_gene_filter) {
     a <- if (is.null(exclude_gene_assay)) Seurat::DefaultAssay(obj)
                                           else exclude_gene_assay
-    if (!exclude_gene %in% rownames(obj[[a]])) {
-      stop(who, "`exclude_gene` ('", exclude_gene, "') not found in assay '",
-           a, "'.")
+    missing_genes <- setdiff(exclude_gene, rownames(obj[[a]]))
+    if (length(missing_genes)) {
+      stop(who, "`exclude_gene` (",
+           paste0("'", missing_genes, "'", collapse = ", "),
+           ") not found in assay '", a, "'.")
     }
     mode_msg <- if (use_sensitivity) {
       sprintf("data-adaptive cutoff (sensitivity=%.2f)", sensitivity)
     } else {
       sprintf("absolute cutoff (threshold=%.3f)", exclude_gene_threshold)
     }
-    message(sprintf("  exclude_gene = '%s' (assay=%s, layer=%s, %s)",
-                    exclude_gene, a, exclude_gene_layer, mode_msg))
+    message(sprintf("  exclude_gene = %s (assay=%s, layer=%s, %s)",
+                    paste0("'", exclude_gene, "'", collapse = ", "),
+                    a, exclude_gene_layer, mode_msg))
   }
 
   all_layers <- setNames(integer(ncol(obj)), colnames(obj))
@@ -238,12 +265,24 @@ detect_tissue_holes <- function(obj,
     fov_expr <- NULL
     if (use_gene_filter) {
       fov_expr <- tryCatch({
-        Seurat::FetchData(
+        fd <- Seurat::FetchData(
           obj, vars = exclude_gene, cells = cells_in_fov,
-          layer = exclude_gene_layer)[[exclude_gene]]
+          layer = exclude_gene_layer)
+        # FetchData returns one column per requested var, in that order.
+        # Match by name when the symbols survived verbatim (they normally
+        # do) and fall back on position otherwise -- gene symbols holding
+        # characters R won't accept in a name can come back adjusted.
+        if (!all(exclude_gene %in% colnames(fd)) &&
+            ncol(fd) == length(exclude_gene)) {
+          colnames(fd) <- exclude_gene
+        }
+        m <- as.matrix(fd[, exclude_gene, drop = FALSE])
+        # Several genes -> per-cell mean across them, so one marker
+        # dropping out on a given vessel doesn't sink the whole ring.
+        if (ncol(m) == 1L) m[, 1L] else rowMeans(m, na.rm = TRUE)
       }, error = function(e) {
-        warning("  FetchData failed for '", exclude_gene,
-                "' in FOV '", fov, "': ", conditionMessage(e),
+        warning("  FetchData failed for ", gene_label,
+                " in FOV '", fov, "': ", conditionMessage(e),
                 "; skipping gene filter for this FOV.")
         NULL
       })
@@ -324,7 +363,7 @@ detect_tissue_holes <- function(obj,
         }
         message(sprintf(
           "  Layer %d: gene '%s' bin-mean range %.3f to %.3f; cutoff %.3f",
-          iter, exclude_gene,
+          iter, gene_label,
           min(bin_mean_expr, na.rm = TRUE),
           max(bin_mean_expr, na.rm = TRUE),
           bin_threshold))

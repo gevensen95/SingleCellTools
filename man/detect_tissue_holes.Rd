@@ -32,12 +32,18 @@ coordinates. \code{NULL} (default) auto-computes
 \item{min_hole_size}{Minimum number of contiguous empty bins (4-connected)
 for a hole to count. Default 4.}
 
-\item{exclude_gene}{Optional gene symbol. When supplied, holes whose
-bordering tissue bins have a mean expression of this gene above the
-chosen cutoff are skipped (their border cells are not flagged).
-\code{NULL} (default) disables the filter. Examples: \code{"Glul"}
-for liver central veins, \code{"Pecam1"} / \code{"Cdh5"} for
-endothelial-lined vessels.}
+\item{exclude_gene}{Optional gene symbol, or a character vector of them.
+When supplied, holes whose bordering tissue bins have a mean
+expression above the chosen cutoff are skipped (their border cells are
+not flagged). With several genes, each cell's score is its mean across
+them. \code{NULL} (default) disables the filter, which means every
+hole is treated as a tear -- including vessel and duct lumens, so set
+this on any tissue where those are expected. Examples: \code{"Glul"}
+for liver central veins, \code{c("Pecam1", "Cdh5")} (mouse) or
+\code{c("PECAM1", "CDH5")} (human) for endothelial-lined vessels.
+There is deliberately no default marker: the right gene is
+tissue- and species-specific, and a wrong one silently keeps real
+tears while dropping real anatomy.}
 
 \item{sensitivity}{Quantile of the per-bin mean-expression
 distribution to use as the cutoff (only when
@@ -86,7 +92,13 @@ cells directly bordering a hole, \code{2} for the next ring, ...
 that are biologically meaningful gaps (a vessel, a sinusoid) rather
 than tears. The function computes the mean expression of
 \code{exclude_gene} per tissue bin (a "bin expression vector"), then
-decides which holes look like real anatomy:
+decides which holes look like real anatomy. \code{exclude_gene} may name
+several genes (e.g. \code{c("Pecam1", "Cdh5", "Emcn")}); each cell is
+scored by its mean across them before binning, which is the more robust
+choice for sparse panels where any single endothelial marker drops out
+on a given vessel ring. Averaging (rather than taking the maximum) keeps
+one noisy gene from dominating and leaves the cutoff on the same scale
+as the single-gene case.
 \itemize{
 \item \strong{Data-adaptive thresholding (default).} The bin
 expression vector's quantile at \code{sensitivity} is used as the
@@ -125,5 +137,10 @@ obj <- detect_tissue_holes(obj, n_iterations = 1)
 
 # A list of per-sample Visium objects, before merging
 obj_list <- detect_tissue_holes(obj_list, n_iterations = 1)
+
+# Liver: central and portal veins are lumens, not tears. Without
+# exclude_gene every vessel's border spots get flagged and dropped.
+obj <- detect_tissue_holes(obj, exclude_gene = c("Pecam1", "Cdh5"),
+                           n_iterations = 1)
 }
 }
