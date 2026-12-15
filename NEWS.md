@@ -15,6 +15,30 @@
 
 ## Changes
 
+- `GenerateQCReport()` renders a redesigned report. It gains a fixed sidebar
+  listing every section, which highlights the section in view and jumps to a
+  section when clicked; a header strip with the run's timestamp, package
+  version and modality; and a row of summary tiles (samples, cells, features
+  and counts per cell, median mitochondrial percentage) above the first
+  section. Tables, figures, code and the "nothing to show here" notices are
+  styled consistently, and each section carries a one-line note on what to
+  look for in it. Styling lives in `inst/rmd/qc_report.css`; if that file
+  isn't found the report still renders with `rmarkdown`'s stock appearance.
+  The output remains a single self-contained HTML file with no external
+  assets, and now has a print stylesheet for saving to PDF.
+
+  Two fixes came with it. The run-parameters block used to print its own
+  code fence and `##` prefixes literally (the fence trick needs
+  `results = 'asis'`, which that chunk did not set), so the call was shown
+  surrounded by stray backticks; it now renders as a plain code block. And
+  the Rmd header wrote file paths into double-quoted YAML scalars, where a
+  backslash is an escape character -- paths are now normalised to forward
+  slashes, which a Windows temp directory needs.
+
+  The section order changed in one place: the call that produced the report
+  now appears as "Run parameters" at the end, beside the session info,
+  rather than at the top.
+
 - `NeighborhoodEnrichment()` gains five additions, all opt-in: with default
   arguments it returns exactly what 2.8 returned, for the same `seed` and
   `workers`.

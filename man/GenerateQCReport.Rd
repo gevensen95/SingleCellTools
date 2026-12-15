@@ -173,9 +173,20 @@ treated as one sample, using the list names (or \code{obj_1},
 \code{obj_2}, ... if unnamed). \code{sample_col} is ignored.
 }
 
+\strong{Presentation.} The report renders with a fixed sidebar listing
+every section, which highlights the one currently in view and jumps to a
+section when clicked, a header strip carrying the run's timestamp,
+package version and modality, and a row of summary tiles (samples,
+cells, features and counts per cell) above the first section. Styling
+comes from \code{inst/rmd/qc_report.css} in the installed package; if
+that file can't be found the report still renders, just with
+\code{rmarkdown}'s stock appearance. The output stays a single
+self-contained HTML file with no external assets, so it can be emailed
+or copied to a share as-is, and it has a print stylesheet (the sidebar
+is dropped, sections avoid page breaks) for saving to PDF.
+
 Sections included:
 \enumerate{
-\item Parameters appendix (top of report) — records the arguments.
 \item Overview table — cells, genes, median QC metrics per sample.
 \item Cell-count bar plot — quickest possible visual outlier check.
 \item Violin distributions of \code{metadata_cols} per sample.
@@ -204,6 +215,7 @@ bordering internal gaps, and -- when both columns exist -- how many
 spots per sample survive both filters.
 \item Sample-sample pseudobulk correlation heatmap (>= 2 samples).
 \item Spatial QC maps per FOV (if \code{obj@images} is populated).
+\item Run parameters — the call that produced the report.
 \item Session info appendix.
 }
 }
