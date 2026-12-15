@@ -66,6 +66,20 @@
 #' or copied to a share as-is, and it has a print stylesheet (the sidebar
 #' is dropped, sections avoid page breaks) for saving to PDF.
 #'
+#' \strong{Many samples.} Figure heights have always scaled with panel
+#' count, but the width is fixed, so past about a dozen samples each one
+#' gets a quarter inch of a nine-inch axis: rotated names overlap, the
+#' leftmost runs off the device and is clipped mid-word, and bar value
+#' labels collide. Above 12 samples the report therefore puts samples on
+#' the \emph{y} axis in the cell-count and violin sections, giving every
+#' name the full width of the column and growing the figure downwards
+#' instead; it also drops a prefix shared by every sample name from the
+#' axis labels (noted in the figure caption -- tables and the sidecar CSV
+#' keep the full names). Above 15 samples the correlation heatmap drops its
+#' per-cell numbers, which are unreadable at that size, and orders rows and
+#' columns by hierarchical clustering so block structure is visible. All
+#' three are automatic; a report with fewer samples is unchanged.
+#'
 #' Sections included:
 #' \enumerate{
 #'   \item Overview table — cells, genes, median QC metrics per sample.
@@ -74,6 +88,8 @@
 #'   \item Density overlay — same metrics, all samples overlaid in one panel.
 #'   \item QC scatters: \code{nCount_RNA} vs \code{nFeature_RNA}, and
 #'     \code{percent.mt} vs \code{nFeature_RNA}.
+#'   \item QC scatter: cell volume vs \code{nCount} (segmentation-based
+#'     platforms only).
 #'   \item Top \code{top_n_genes} expressed genes per sample.
 #'   \item Suggested filtering cutoffs (median ± \code{mad_multiplier} * MAD)
 #'     and the cells that would survive each cutoff. When
@@ -95,10 +111,34 @@
 #'     bordering internal gaps, and -- when both columns exist -- how many
 #'     spots per sample survive both filters.
 #'   \item Sample-sample pseudobulk correlation heatmap (>= 2 samples).
-#'   \item Spatial QC maps per FOV (if \code{obj@images} is populated).
+#'   \item Spatial QC maps per FOV (if \code{obj@images} is populated):
+#'     one per-cell map and one binned tile map per metric in
+#'     \code{spatial_metrics}. The tile map is what reveals stripe and
+#'     block artifacts following the imaging fields, which a per-cell map
+#'     hides once each cell is sub-pixel.
+#'   \item QC-failed cells: where the cells outside the suggested cutoffs
+#'     sit, per sample and on the tissue. Uses the same skip rules as
+#'     \code{\link{ApplyQCFilters}}, so a degenerate or missing cutoff
+#'     counts as no failure.
 #'   \item Run parameters — the call that produced the report.
 #'   \item Session info appendix.
 #' }
+#'
+#' \strong{Auto-detected extra metrics.} Two more per-cell metrics are
+#' derived when the data supports them, and ride through the violin,
+#' density and cutoff sections like any other. \code{percent.blank} is the
+#' share of a cell's counts coming from negative-control probes
+#' (MERFISH \code{Blank-*}, Xenium \code{NegControlProbe_*} /
+#' \code{NegControlCodeword_*}) -- the platform's own false-positive
+#' measure. Nothing in this package strips those probes, so their presence
+#' also means they are inflating \code{nCount} and riding through
+#' normalization and clustering; a message says so when any are found.
+#' \code{transcripts_per_volume} is \code{nCount} divided by the
+#' segmented cell volume (or area), which separates a genuinely small cell
+#' from a large badly imaged one. Note the volume comes from the same
+#' segmentation mask as the counts, so a cell merged with its neighbour has
+#' roughly double of both and the ratio looks normal -- that failure shows
+#' up in the nCount-vs-volume scatter instead.
 #'
 #' @param obj A Seurat object or a (optionally named) list of them.
 #' @param output_file Path to write the HTML report to. May be relative
@@ -160,6 +200,16 @@
 #'   \code{max / median > log_threshold}.
 #' @param log_threshold Ratio threshold for triggering log transformation.
 #'   Default 10 (i.e., the metric's max is more than 10x its median).
+#' @param spatial_metrics Which metrics to draw spatial maps for, one map
+#'   per metric under its own subheading. \code{NULL} (default) uses the
+#'   resolved \code{nFeature*} and \code{nCount*} columns -- features
+#'   answer \"how much was detected here\" and counts \"how much was
+#'   captured here\", and the two disagreeing is itself informative. Pass a
+#'   subset (or any other \code{metadata_cols} entry present on the
+#'   samples, e.g. \code{\"volume\"} for MERFISH) to change that; names
+#'   that aren't present are dropped with a message. Each map is a full
+#'   per-cell scatter over every FOV, so each one costs real file size --
+#'   this is the lever if a report gets too large to move around.
 #' @param spatial_max_cols Maximum number of spatial-QC panels per row.
 #'   Default 3 — caps facet density to keep panels wide enough that the
 #'   FOV/sample names aren't truncated.
@@ -194,6 +244,7 @@ GenerateQCReport <- function(obj,
                              log_skewed       = TRUE,
                              log_threshold    = 10,
                              spatial_max_cols = 3,
+                             spatial_metrics  = NULL,
                              complexity_score = TRUE) {
 
   if (!requireNamespace("rmarkdown", quietly = TRUE)) {
@@ -332,6 +383,12 @@ GenerateQCReport <- function(obj,
     }
     NA_character_
   }
+  # Segmentation-based platforms (MERFISH/MERSCOPE, Xenium) carry a per-cell
+  # volume or area. Nothing in this package strips it, so it is available
+  # whenever the loader kept it.
+  vol_col <- grep("^(volume|cell_area|area)$", all_cols,
+                  value = TRUE, ignore.case = TRUE)[1]
+
   resolved <- vapply(metadata_cols, resolve_one, character(1))
   resolved <- unique(na.omit(resolved))
 
@@ -435,6 +492,8 @@ GenerateQCReport <- function(obj,
       nFeature   = md[[feat_col]],
       nCount     = md[[count_col]],
       percent.mt = if ("percent.mt" %in% colnames(md)) md$percent.mt else NA_real_,
+      volume     = if (!is.na(vol_col) && vol_col %in% colnames(md))
+                     suppressWarnings(as.numeric(md[[vol_col]])) else NA_real_,
       feat_col   = feat_col,
       count_col  = count_col,
       is_atac    = isTRUE(s$is_atac),
@@ -566,6 +625,71 @@ GenerateQCReport <- function(obj,
     }
   }
 
+  # ---- Negative-control (Blank) probe rate -------------------------------
+  # MERFISH ships Blank-* probes and Xenium NegControlProbe_* /
+  # NegControlCodeword_* as a built-in false-positive measure. Nothing in
+  # this package strips them, so if they survived the loader they are still
+  # in the counts matrix -- which also means they are inflating nCount and
+  # riding through normalization, variable-feature selection and clustering.
+  # Worth saying out loud once, not just reporting a rate.
+  blank_re <- paste0("^(blank|negcontrolprobe|negcontrolcodeword|negprb|",
+                     "negative|unassignedcodeword)")
+  blank_feats <- unique(unlist(lapply(samples, function(s) {
+    if (is.null(s$counts)) return(NULL)
+    grep(blank_re, rownames(s$counts), value = TRUE, ignore.case = TRUE)
+  })))
+  if (length(blank_feats)) {
+    message(sprintf(
+      "--- %d negative-control probe(s) are still in the counts matrix (e.g. %s) ---",
+      length(blank_feats), paste(utils::head(blank_feats, 3), collapse = ", ")))
+    message("    Reported below as 'percent.blank'. They also contribute to ",
+            "nCount and to everything computed from it.")
+    blank_long <- do.call(rbind, lapply(samples, function(s) {
+      if (is.null(s$counts)) return(NULL)
+      rows <- grep(blank_re, rownames(s$counts), ignore.case = TRUE)
+      if (!length(rows)) return(NULL)
+      tot <- Matrix::colSums(s$counts)
+      bl  <- Matrix::colSums(s$counts[rows, , drop = FALSE])
+      ok  <- is.finite(tot) & tot > 0
+      if (!any(ok)) return(NULL)
+      data.frame(sample = s$name, metric = "percent.blank",
+                 value  = 100 * as.numeric(bl[ok]) / as.numeric(tot[ok]),
+                 stringsAsFactors = FALSE)
+    }))
+    if (!is.null(blank_long) && nrow(blank_long)) {
+      long_qc <- if (is.null(long_qc)) blank_long else rbind(long_qc, blank_long)
+      blank_cut <- .qc_derived_cutoffs(blank_long$value, blank_long$sample,
+                                       "percent.blank", mad_multiplier)
+      cutoffs_df <- if (is.null(cutoffs_df)) blank_cut else
+        rbind(cutoffs_df, blank_cut)
+    }
+  }
+
+  # ---- Transcripts per unit volume ---------------------------------------
+  # Raw nCount cannot tell a genuinely small cell from a large, badly imaged
+  # one; dividing by the segmented volume can. Caveat worth knowing: the
+  # volume comes from the same segmentation mask as the counts, so a cell
+  # merged with its neighbour has roughly double of both and the ratio looks
+  # perfectly normal -- this finds under-filled cells, not merges. The
+  # nCount-vs-volume scatter is what shows those.
+  if (!is.na(vol_col) && !is.null(scatter_df) &&
+      any(is.finite(scatter_df$volume))) {
+    ok <- is.finite(scatter_df$nCount) & is.finite(scatter_df$volume) &
+      scatter_df$volume > 0 & !scatter_df$is_atac
+    if (any(ok)) {
+      dens_long <- data.frame(
+        sample = scatter_df$sample[ok],
+        metric = "transcripts_per_volume",
+        value  = scatter_df$nCount[ok] / scatter_df$volume[ok],
+        stringsAsFactors = FALSE)
+      long_qc <- if (is.null(long_qc)) dens_long else rbind(long_qc, dens_long)
+      dens_cut <- .qc_derived_cutoffs(dens_long$value, dens_long$sample,
+                                      "transcripts_per_volume", mad_multiplier)
+      cutoffs_df <- if (is.null(cutoffs_df)) dens_cut else
+        rbind(cutoffs_df, dens_cut)
+    }
+  }
+
   # ---- Cell cycle (if Phase column exists in any sample) -----------------
   cc_df <- do.call(rbind, lapply(samples, function(s) {
     if (!"Phase" %in% colnames(s$md)) return(NULL)
@@ -688,6 +812,30 @@ GenerateQCReport <- function(obj,
     if (!is.null(spatial_df) && nrow(spatial_df) == 0) spatial_df <- NULL
   }
 
+  # Which metrics get a spatial map. The map used to be hardcoded to
+  # intersect(metadata_cols, ...)[1] -- in practice always nFeature -- even
+  # though spatial_df already carries every requested metric.
+  spatial_metric_list <- character(0)
+  if (!is.null(spatial_df)) {
+    avail <- intersect(metadata_cols, colnames(spatial_df))
+    if (is.null(spatial_metrics)) {
+      spatial_metric_list <- c(grep("^nFeature", avail, value = TRUE)[1],
+                               grep("^nCount",   avail, value = TRUE)[1])
+    } else {
+      missing_sm <- setdiff(spatial_metrics, avail)
+      if (length(missing_sm)) {
+        message("--- Not drawing spatial maps for (not present on these ",
+                "samples): ", paste(missing_sm, collapse = ", "), " ---")
+      }
+      spatial_metric_list <- intersect(spatial_metrics, avail)
+    }
+    spatial_metric_list <- unique(stats::na.omit(spatial_metric_list))
+    # Never end up with nothing to draw when there is spatial data to draw.
+    if (!length(spatial_metric_list) && length(avail)) {
+      spatial_metric_list <- avail[1]
+    }
+  }
+
   # ---- Compute dynamic figure heights for facetted panels ---------------
   # Each top-genes panel needs enough vertical room to render `top_n_genes`
   # gene labels along the y-axis after coord_flip. Cap panels per row at 3
@@ -714,10 +862,64 @@ GenerateQCReport <- function(obj,
   # original fixed values so a report with only a couple of metrics is
   # unaffected.
   n_qc_metrics  <- if (!is.null(long_qc)) length(unique(long_qc$metric)) else 1
-  # Violin + boxplot needs a bit more room per panel than a density curve
-  # (boxplot outliers, per-sample x-axis category labels).
-  vln_fig_h     <- max(5, n_qc_metrics * 1.4 + 1.0)
   density_fig_h <- max(4, n_qc_metrics * 1.1 + 0.8)
+
+  # ---- Many-sample layout ------------------------------------------------
+  # Figure heights above scale with panel count, but the width has always
+  # been fixed at fig.width = 9. Past a dozen samples that leaves each one a
+  # quarter inch: 45-degree names overlap, the leftmost runs off the left of
+  # the device and is clipped mid-word, and bar value labels collide. Past
+  # that threshold the sample axis moves to y instead, which gives every
+  # name the full width of the column and grows the figure downwards --
+  # something the page already scrolls.
+  n_samples    <- nrow(summary_df)
+  flip_samples <- n_samples > 12
+
+  # Long sample names are usually mostly shared boilerplate
+  # ("M303agedfemale1_sec1", "M303youngmale2_sec5"). Dropping the common
+  # prefix on the axis buys back real space; the tables keep the full names.
+  if (flip_samples) {
+    .lab <- .qc_short_labels(summary_df$sample)
+    sample_labels  <- .lab$labels
+    dropped_prefix <- .lab$dropped
+  } else {
+    sample_labels  <- stats::setNames(summary_df$sample, summary_df$sample)
+    dropped_prefix <- ""
+  }
+  label_caption <- if (nzchar(dropped_prefix)) {
+    sprintf("Sample names shown without their shared prefix \"%s\".", dropped_prefix)
+  } else {
+    NULL
+  }
+
+  # Violin + boxplot needs a bit more room per panel than a density curve
+  # (boxplot outliers, per-sample axis category labels). Once flipped, each
+  # facet's height is set by the sample count rather than the metric count.
+  vln_fig_h <- if (flip_samples) {
+    min(40, n_qc_metrics * (n_samples * 0.16 + 1.0) + 0.6)
+  } else {
+    max(5, n_qc_metrics * 1.4 + 1.0)
+  }
+  counts_fig_h <- if (flip_samples) {
+    min(26, max(3.5, n_samples * 0.22 + 1.2))
+  } else {
+    3.5
+  }
+
+  # Order the correlation heatmap by similarity so any block structure is
+  # visible, and drop the per-cell numbers once there are more than can be
+  # read: 36 samples is 1296 labels inside a 9-inch figure, which renders as
+  # a solid wall of digits.
+  cor_show_text <- !is.null(cor_mat) && nrow(cor_mat) <= 15
+  cor_fig_h     <- 5
+  if (!is.null(cor_mat)) {
+    if (nrow(cor_mat) > 2) {
+      ord <- tryCatch(stats::hclust(stats::as.dist(1 - cor_mat))$order,
+                      error = function(e) seq_len(nrow(cor_mat)))
+      cor_mat <- cor_mat[ord, ord, drop = FALSE]
+    }
+    if (nrow(cor_mat) > 12) cor_fig_h <- min(20, nrow(cor_mat) * 0.25 + 2)
+  }
 
   # Spatial layout: cap columns per row and scale strip text so FOV names
   # don't get truncated when there are many panels. With more panels per
@@ -745,6 +947,33 @@ GenerateQCReport <- function(obj,
     spatial_strip_size <- max(7, 16 - 2 * spatial_ncol)
   }
 
+  # ---- Binned spatial maps and QC-failure map ----------------------------
+  spatial_bins <- .qc_spatial_bins(spatial_df, spatial_metric_list)
+
+  fail_metrics <- 0L
+  fail_summary <- NULL
+  if (!is.null(spatial_df) && !is.null(cutoffs_df)) {
+    fc <- .qc_fail_counts(spatial_df, cutoffs_df)
+    if (!is.null(fc)) {
+      spatial_df$qc_n_fail <- fc$n_fail
+      spatial_df$qc_status <- ifelse(fc$n_fail > 0L, "Fails >= 1 cutoff",
+                                     "Passes all")
+      fail_metrics <- fc$n_metrics
+      agg <- stats::aggregate(list(n_fail = fc$n_fail > 0L),
+                              by = list(sample = spatial_df$sample),
+                              FUN = sum)
+      tot <- stats::aggregate(list(n_cells = fc$n_fail),
+                              by = list(sample = spatial_df$sample),
+                              FUN = length)
+      fail_summary <- merge(tot, agg, by = "sample")
+      fail_summary$pct_failing <- round(
+        100 * fail_summary$n_fail / pmax(1, fail_summary$n_cells), 1)
+      names(fail_summary)[names(fail_summary) == "n_fail"] <- "n_failing"
+      fail_summary <- fail_summary[order(-fail_summary$pct_failing), ]
+      rownames(fail_summary) <- NULL
+    }
+  }
+
   edge_map <- if (!is.null(edge_summary) && !is.null(spatial_df))
     .qc_layer_map(spatial_df, "qc_edge_layer", "Edge ring", spatial_ncol, spatial_strip_size)
   hole_map <- if (!is.null(hole_summary) && !is.null(spatial_df))
@@ -770,6 +999,11 @@ GenerateQCReport <- function(obj,
     modality         = modality,
     pkg_version      = pkg_version,
     generated        = generated,
+    n_samples        = n_samples,
+    flip_samples     = flip_samples,
+    sample_labels    = sample_labels,
+    label_caption    = label_caption,
+    cor_show_text    = cor_show_text,
     metadata_cols    = metadata_cols,
     long_qc          = long_qc,
     summary_df       = summary_df,
@@ -791,6 +1025,10 @@ GenerateQCReport <- function(obj,
     cor_mat            = cor_mat,
     spatial_df         = spatial_df,
     spatial_ncol       = spatial_ncol,
+    spatial_metrics    = spatial_metric_list,
+    spatial_bins       = spatial_bins,
+    fail_metrics       = fail_metrics,
+    fail_summary       = fail_summary,
     spatial_strip_size = spatial_strip_size
   ), data_path)
 
@@ -815,6 +1053,30 @@ GenerateQCReport <- function(obj,
     message("    Reinstall SingleCellTools from a source tree containing ",
             "inst/rmd/qc_report.css to restore the styled report.")
     character(0)
+  }
+
+  # One `###` subsection per spatial metric. The TOC is two levels deep, so
+  # these don't clutter the sidebar; they still give each map an anchor.
+  spatial_chunks <- if (is.null(spatial_df) || !length(spatial_metric_list)) {
+    c("```{r spatial, results='asis'}",
+      "skipnote('No spatial images found (skip if non-spatial data).')",
+      "```")
+  } else {
+    unlist(lapply(seq_along(spatial_metric_list), function(i) {
+      m <- spatial_metric_list[i]
+      per_cell <- c(sprintf("### %s", m), "",
+        sprintf("```{r spatial_%d, results='asis', fig.height=%.1f}",
+                i, spatial_fig_h),
+        sprintf("spatial_map(b, %s)", encodeString(m, quote = "\"")),
+        "```", "")
+      binned <- if (is.null(spatial_bins)) character(0) else c(
+        sprintf("### %s, binned", m), "",
+        sprintf("```{r spatial_bin_%d, results='asis', fig.height=%.1f}",
+                i, spatial_fig_h),
+        sprintf("binned_map(b, %s)", encodeString(m, quote = "\"")),
+        "```", "")
+      c(per_cell, binned)
+    }))
   }
 
   rmd <- c(
@@ -852,6 +1114,101 @@ GenerateQCReport <- function(obj,
     "# A section with nothing to show says so in a muted dashed panel, rather",
     "# than as bare console output that reads like a failed render.",
     "skipnote <- function(msg) cat(sprintf('<div class=\"qc-skip\">%s</div>', esc(msg)))",
+    "# One spatial map, for one metric. Shared by the per-metric chunks the",
+    "# Spatial QC section generates.",
+    "spatial_map <- function(b, metric) {",
+    "  df <- b$spatial_df",
+    "  if (is.null(df) || !metric %in% colnames(df)) {",
+    "    skipnote(sprintf('%s is not available on these samples.', metric))",
+    "    return(invisible(NULL))",
+    "  }",
+    "  v <- suppressWarnings(as.numeric(df[[metric]]))",
+    "  if (!any(is.finite(v))) {",
+    "    skipnote(sprintf('No finite values for %s.', metric))",
+    "    return(invisible(NULL))",
+    "  }",
+    "  # Clip to the 1st-99th percentile. A handful of very bright cells",
+    "  # otherwise take the whole top of the colour ramp and flatten every",
+    "  # real difference into the bottom of it.",
+    "  qs <- stats::quantile(v, c(0.01, 0.99), na.rm = TRUE)",
+    "  if (!all(is.finite(qs)) || qs[1] == qs[2])",
+    "    qs <- range(v, na.rm = TRUE, finite = TRUE)",
+    "  df$qc_value <- pmin(pmax(v, qs[1]), qs[2])",
+    "  # Clipping leaves no zeros behind when the 1st percentile is above 0,",
+    "  # so a log ramp is safe there -- and it is the only way to see",
+    "  # structure when the clipped range still spans more than a decade.",
+    "  use_log <- is.finite(qs[1]) && qs[1] > 0 && qs[2] / qs[1] > 10",
+    "  facet_var <- if (length(unique(df$image)) > 1) 'image' else 'sample'",
+    "  p <- ggplot2::ggplot(df, ggplot2::aes(x = x, y = y,",
+    "                                        color = .data[['qc_value']])) +",
+    "    ggplot2::geom_point(size = 0.3) +",
+    "    ggplot2::facet_wrap(stats::as.formula(paste('~', facet_var)),",
+    "                        scales = 'free', ncol = b$spatial_ncol) +",
+    "    ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = 0.02)) +",
+    "    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = 0.02)) +",
+    "    (if (use_log) ggplot2::scale_color_viridis_c(trans = 'log10')",
+    "     else ggplot2::scale_color_viridis_c()) +",
+    "    ggplot2::theme_void() +",
+    "    ggplot2::theme(aspect.ratio = 1,",
+    "                   strip.text = ggplot2::element_text(size = b$spatial_strip_size)) +",
+    "    ggplot2::labs(color = metric,",
+    "                  caption = sprintf('Colour clipped to %s-%s (1st-99th percentile)%s.',",
+    "                                    format(signif(qs[1], 3)), format(signif(qs[2], 3)),",
+    "                                    if (use_log) ', log scale' else ''))",
+    "  print(p)",
+    "  invisible(NULL)",
+    "}",
+    "# Tile map from the pre-binned frame. Same clipping rule as the",
+    "# per-cell map so the two are read on comparable colour ramps.",
+    "binned_map <- function(b, metric) {",
+    "  df <- b$spatial_bins",
+    "  if (is.null(df)) { skipnote('Not enough cells per FOV to bin.'); return(invisible(NULL)) }",
+    "  df <- df[df$metric == metric, , drop = FALSE]",
+    "  if (!nrow(df)) { skipnote(sprintf('No tiles for %s.', metric)); return(invisible(NULL)) }",
+    "  qs <- stats::quantile(df$value, c(0.01, 0.99), na.rm = TRUE)",
+    "  if (!all(is.finite(qs)) || qs[1] == qs[2])",
+    "    qs <- range(df$value, na.rm = TRUE, finite = TRUE)",
+    "  df$qc_value <- pmin(pmax(df$value, qs[1]), qs[2])",
+    "  use_log <- is.finite(qs[1]) && qs[1] > 0 && qs[2] / qs[1] > 10",
+    "  facet_var <- if (length(unique(df$image)) > 1) 'image' else 'sample'",
+    "  p <- ggplot2::ggplot(df, ggplot2::aes(x = x, y = y,",
+    "                                        fill = .data[['qc_value']])) +",
+    "    ggplot2::geom_tile(ggplot2::aes(width = w, height = w)) +",
+    "    ggplot2::facet_wrap(stats::as.formula(paste('~', facet_var)),",
+    "                        scales = 'free', ncol = b$spatial_ncol) +",
+    "    (if (use_log) ggplot2::scale_fill_viridis_c(trans = 'log10')",
+    "     else ggplot2::scale_fill_viridis_c()) +",
+    "    ggplot2::theme_void() +",
+    "    ggplot2::theme(aspect.ratio = 1,",
+    "                   strip.text = ggplot2::element_text(size = b$spatial_strip_size)) +",
+    "    ggplot2::labs(fill = sprintf('median\\n%s', metric),",
+    "                  caption = sprintf('Median per tile, tiles of at least 3 cells. Colour clipped to %s-%s%s.',",
+    "                                    format(signif(qs[1], 3)), format(signif(qs[2], 3)),",
+    "                                    if (use_log) ', log scale' else ''))",
+    "  print(p)",
+    "  invisible(NULL)",
+    "}",
+    "# Where the cells outside the suggested cutoffs sit.",
+    "fail_map <- function(b) {",
+    "  df <- b$spatial_df",
+    "  if (is.null(df) || !'qc_status' %in% colnames(df)) return(invisible(NULL))",
+    "  facet_var <- if (length(unique(df$image)) > 1) 'image' else 'sample'",
+    "  # Failures drawn last and larger so they aren't buried under the",
+    "  # passing cells, which are the overwhelming majority.",
+    "  ok   <- df[df$qc_status == 'Passes all', , drop = FALSE]",
+    "  bad  <- df[df$qc_status != 'Passes all', , drop = FALSE]",
+    "  p <- ggplot2::ggplot(mapping = ggplot2::aes(x = x, y = y)) +",
+    "    ggplot2::geom_point(data = ok, colour = '#d7dae0', size = 0.25) +",
+    "    ggplot2::geom_point(data = bad, colour = '#c0392b', size = 0.45) +",
+    "    ggplot2::facet_wrap(stats::as.formula(paste('~', facet_var)),",
+    "                        scales = 'free', ncol = b$spatial_ncol) +",
+    "    ggplot2::theme_void() +",
+    "    ggplot2::theme(aspect.ratio = 1,",
+    "                   strip.text = ggplot2::element_text(size = b$spatial_strip_size)) +",
+    "    ggplot2::labs(caption = 'Red: outside at least one suggested cutoff. Grey: passes all.')",
+    "  print(p)",
+    "  invisible(NULL)",
+    "}",
     "```",
     "",
     "```{r chrome, results='asis'}",
@@ -923,14 +1280,32 @@ GenerateQCReport <- function(obj,
     "",
     "The quickest outlier check: a sample well below the others usually means a failed capture.",
     "",
-    "```{r counts_bar, fig.height=3.5}",
-    "ggplot2::ggplot(b$summary_df, ggplot2::aes(x = sample, y = n_cells, fill = sample)) +",
-    "  ggplot2::geom_col() +",
-    "  ggplot2::geom_text(ggplot2::aes(label = n_cells), vjust = -0.3, size = 3) +",
-    "  SingleCellTools::Ol_Reliable() +",
-    "  ggplot2::theme(legend.position = 'none',",
-    "                 axis.text.x = ggplot2::element_text(angle = 45, hjust = 1)) +",
-    "  ggplot2::labs(x = NULL, y = 'Number of cells')",
+    sprintf("```{r counts_bar, fig.height=%.1f}", counts_fig_h),
+    "# Samples go on y by swapping the aesthetics, NOT via coord_flip():",
+    "# geom_* auto-detect their orientation from whichever aesthetic is",
+    "# discrete, and coord_flip() interacts badly with facet free scales",
+    "# (see the violin chunk below).",
+    "if (isTRUE(b$flip_samples)) {",
+    "  # Reversed limits put the first sample at the top, where readers",
+    "  # expect it, rather than at the bottom.",
+    "  p <- ggplot2::ggplot(b$summary_df,",
+    "                       ggplot2::aes(x = n_cells, y = sample, fill = sample)) +",
+    "    ggplot2::geom_col() +",
+    "    ggplot2::geom_text(ggplot2::aes(label = n_cells), hjust = -0.15, size = 2.8) +",
+    "    ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = c(0, 0.16))) +",
+    "    ggplot2::scale_y_discrete(labels = b$sample_labels,",
+    "                              limits = rev(sort(unique(b$summary_df$sample)))) +",
+    "    ggplot2::labs(x = 'Number of cells', y = NULL, caption = b$label_caption)",
+    "} else {",
+    "  p <- ggplot2::ggplot(b$summary_df,",
+    "                       ggplot2::aes(x = sample, y = n_cells, fill = sample)) +",
+    "    ggplot2::geom_col() +",
+    "    ggplot2::geom_text(ggplot2::aes(label = n_cells), vjust = -0.3, size = 3) +",
+    "    ggplot2::scale_x_discrete(labels = b$sample_labels) +",
+    "    ggplot2::labs(x = NULL, y = 'Number of cells', caption = b$label_caption) +",
+    "    ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1))",
+    "}",
+    "p + SingleCellTools::Ol_Reliable() + ggplot2::theme(legend.position = 'none')",
     "```",
     "",
     "## QC distributions",
@@ -941,14 +1316,32 @@ GenerateQCReport <- function(obj,
     "if (is.null(b$long_qc)) {",
     "  skipnote('No requested metadata columns were found in any object.')",
     "} else {",
-    "  ggplot2::ggplot(b$long_qc, ggplot2::aes(x = sample, y = value, fill = sample)) +",
-    "    ggplot2::geom_violin(scale = 'width', trim = TRUE, color = NA) +",
-    "    ggplot2::geom_boxplot(width = 0.1, outlier.size = 0.2, fill = 'white') +",
-    "    ggplot2::facet_wrap(~ metric, scales = 'free_y', ncol = 1) +",
-    "    SingleCellTools::Ol_Reliable() +",
-    "    ggplot2::theme(legend.position = 'none',",
-    "                   axis.text.x = ggplot2::element_text(angle = 45, hjust = 1)) +",
-    "    ggplot2::labs(x = NULL, y = NULL)",
+    "  # Deliberately NOT coord_flip(): with facet_wrap(scales = 'free_y'),",
+    "  # flipping the coordinate system leaves every panel sharing one value",
+    "  # range, so a metric on a small scale collapses to a sliver against",
+    "  # the largest one. Swapping which aesthetic is discrete keeps the free",
+    "  # scale on the value axis, and geom_violin/geom_boxplot pick up their",
+    "  # horizontal orientation from that automatically.",
+    "  if (isTRUE(b$flip_samples)) {",
+    "    p <- ggplot2::ggplot(b$long_qc,",
+    "                         ggplot2::aes(x = value, y = sample, fill = sample)) +",
+    "      ggplot2::geom_violin(scale = 'width', trim = TRUE, color = NA) +",
+    "      ggplot2::geom_boxplot(width = 0.1, outlier.size = 0.2, fill = 'white') +",
+    "      ggplot2::facet_wrap(~ metric, scales = 'free_x', ncol = 1) +",
+    "      ggplot2::scale_y_discrete(labels = b$sample_labels,",
+    "                                limits = rev(sort(unique(b$long_qc$sample))))",
+    "  } else {",
+    "    p <- ggplot2::ggplot(b$long_qc,",
+    "                         ggplot2::aes(x = sample, y = value, fill = sample)) +",
+    "      ggplot2::geom_violin(scale = 'width', trim = TRUE, color = NA) +",
+    "      ggplot2::geom_boxplot(width = 0.1, outlier.size = 0.2, fill = 'white') +",
+    "      ggplot2::facet_wrap(~ metric, scales = 'free_y', ncol = 1) +",
+    "      ggplot2::scale_x_discrete(labels = b$sample_labels) +",
+    "      ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1))",
+    "  }",
+    "  p + SingleCellTools::Ol_Reliable() +",
+    "    ggplot2::labs(x = NULL, y = NULL, caption = b$label_caption) +",
+    "    ggplot2::theme(legend.position = 'none')",
     "}",
     "```",
     "",
@@ -958,11 +1351,22 @@ GenerateQCReport <- function(obj,
     "",
     sprintf("```{r density, fig.height=%.1f}", density_fig_h),
     "if (!is.null(b$long_qc)) {",
-    "  ggplot2::ggplot(b$long_qc, ggplot2::aes(x = value, color = sample)) +",
+    "  p <- ggplot2::ggplot(b$long_qc, ggplot2::aes(x = value, color = sample)) +",
     "    ggplot2::geom_density(linewidth = 0.6) +",
     "    ggplot2::facet_wrap(~ metric, scales = 'free', ncol = 1) +",
     "    SingleCellTools::Ol_Reliable() +",
     "    ggplot2::labs(x = NULL, y = 'Density')",
+    "  # A legend with one entry per sample takes nearly half the figure",
+    "  # width once there are dozens of them, squeezing the panels that carry",
+    "  # the signal -- and no reader can match a curve to a name among that",
+    "  # many near-identical colours anyway. Drop it and say so.",
+    "  if (isTRUE(b$flip_samples)) {",
+    "    p <- p + ggplot2::theme(legend.position = 'none') +",
+    "      ggplot2::labs(caption = sprintf(",
+    "        '%d samples overlaid; individual curves are not labelled. Use the violins above to identify a sample.',",
+    "        b$n_samples))",
+    "  }",
+    "  p",
     "}",
     "```",
     "",
@@ -999,6 +1403,23 @@ GenerateQCReport <- function(obj,
     "    SingleCellTools::Ol_Reliable() +",
     "    ggplot2::labs(x = paste0(feat_lab, ' (log10)'), y = 'percent.mt')",
     "} else skipnote('percent.mt not present.')",
+    "```",
+    "",
+    "## QC scatter (nCount vs volume)",
+    "",
+    "Segmented cell volume against transcripts captured. Large cells holding few transcripts are segmentation merges or poorly imaged tissue; genuinely small cells sit low on both axes. Raw counts alone can't separate the two.",
+    "",
+    "```{r scatter3, results='asis', fig.height=5}",
+    "if (!is.null(b$scatter_df) && any(is.finite(b$scatter_df$volume))) {",
+    "  d <- b$scatter_df[is.finite(b$scatter_df$volume) & b$scatter_df$volume > 0, ]",
+    "  ggplot2::ggplot(d, ggplot2::aes(x = volume, y = nCount)) +",
+    "    ggplot2::geom_point(size = 0.2, alpha = 0.3) +",
+    "    ggplot2::facet_wrap(~ sample) +",
+    "    ggplot2::scale_x_log10() +",
+    "    ggplot2::scale_y_log10() +",
+    "    SingleCellTools::Ol_Reliable() +",
+    "    ggplot2::labs(x = 'Cell volume (log10)', y = 'Transcripts (log10)')",
+    "} else skipnote('No per-cell volume/area column found; segmentation-based platforms only.')",
     "```",
     "",
     "## Top expressed genes per sample",
@@ -1104,7 +1525,7 @@ GenerateQCReport <- function(obj,
     "",
     "Pearson correlation between per-sample pseudobulk profiles. Replicates should sit well above unrelated samples.",
     "",
-    "```{r cor, results='asis', fig.height=5}",
+    sprintf("```{r cor, results='asis', fig.height=%.1f}", cor_fig_h),
     "if (is.null(b$cor_mat)) {",
     "  skipnote('Not enough non-ATAC samples (or shared genes) for a correlation heatmap.')",
     "} else {",
@@ -1115,47 +1536,45 @@ GenerateQCReport <- function(obj,
     "    value    = as.vector(cm),",
     "    stringsAsFactors = FALSE",
     "  )",
-    "  ggplot2::ggplot(long, ggplot2::aes(x = sample_a, y = sample_b, fill = value)) +",
+    "  # cor_mat arrives already ordered by hclust, so hold that order.",
+    "  long$sample_a <- factor(long$sample_a, levels = rownames(cm))",
+    "  long$sample_b <- factor(long$sample_b, levels = rownames(cm))",
+    "  p <- ggplot2::ggplot(long, ggplot2::aes(x = sample_a, y = sample_b, fill = value)) +",
     "    ggplot2::geom_tile() +",
-    "    ggplot2::geom_text(ggplot2::aes(label = sprintf('%.2f', value)), size = 3) +",
     "    ggplot2::scale_fill_gradient2(midpoint = mean(long$value, na.rm = TRUE),",
     "                                  low = 'blue', mid = 'white', high = 'red') +",
+    "    ggplot2::scale_x_discrete(labels = b$sample_labels) +",
+    "    ggplot2::scale_y_discrete(labels = b$sample_labels) +",
     "    SingleCellTools::Ol_Reliable() +",
     "    ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1)) +",
-    "    ggplot2::labs(x = NULL, y = NULL, fill = 'Pearson r')",
+    "    ggplot2::labs(x = NULL, y = NULL, fill = 'Pearson r', caption = b$label_caption)",
+    "  if (isTRUE(b$cor_show_text))",
+    "    p <- p + ggplot2::geom_text(ggplot2::aes(label = sprintf('%.2f', value)), size = 3)",
+    "  p",
     "}",
     "```",
     "",
     "## Spatial QC",
     "",
-    "One panel per FOV, coloured by the first available QC metric.",
+    "One panel per FOV, one map per metric. Colour is clipped to the 1st-99th percentile of each metric so a few very bright cells don't flatten the rest.",
     "",
-    sprintf("```{r spatial, results='asis', fig.height=%.1f}", spatial_fig_h),
-    "if (is.null(b$spatial_df)) {",
-    "  skipnote('No spatial images found (skip if non-spatial data).')",
+    spatial_chunks,
+    "",
+    "## QC-failed cells",
+    "",
+    "Where the cells outside the suggested cutoffs sit. Failures clustered at a section edge, a fold or one region mean the cutoffs are catching an artifact rather than bad cells -- scattered failures are the normal case.",
+    "",
+    "```{r qc_fail_tbl, results='asis'}",
+    "if (is.null(b$fail_summary)) {",
+    "  skipnote('Needs both spatial coordinates and suggested cutoffs; one of them is missing.')",
     "} else {",
-    "  metric_for_color <- intersect(b$metadata_cols, colnames(b$spatial_df))[1]",
-    "  if (is.na(metric_for_color)) {",
-    "    skipnote('No metric available to color spatial plot.')",
-    "  } else {",
-    "    facet_var <- if (length(unique(b$spatial_df$image)) > 1) 'image' else 'sample'",
-    "    # NB: dropped coord_equal() because newer ggplot2 refuses to combine",
-    "    # fixed aspect ratio with free scales. Within-panel x/y proportions",
-    "    # are no longer guaranteed 1:1, but each FOV fills its panel.",
-    "    ggplot2::ggplot(b$spatial_df,",
-    "                    ggplot2::aes(x = x, y = y, color = .data[[metric_for_color]])) +",
-    "      ggplot2::geom_point(size = 0.3) +",
-    "      ggplot2::facet_wrap(stats::as.formula(paste('~', facet_var)),",
-    "                          scales = 'free', ncol = b$spatial_ncol) +",
-    "      ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = 0.02)) +",
-    "      ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = 0.02)) +",
-    "      ggplot2::scale_color_viridis_c() +",
-    "      ggplot2::theme_void() +",
-    "      ggplot2::theme(aspect.ratio = 1,",
-    "                     strip.text = ggplot2::element_text(size = b$spatial_strip_size)) +",
-    "      ggplot2::labs(color = metric_for_color)",
-    "  }",
+    "  cat(sprintf('<p>Against %d usable cutoff(s) per sample.</p>', b$fail_metrics))",
+    "  kable_html(b$fail_summary)",
     "}",
+    "```",
+    "",
+    sprintf("```{r qc_fail_map, results='asis', fig.height=%.1f}", spatial_fig_h),
+    "if (!is.null(b$fail_summary)) fail_map(b)",
     "```",
     "",
     "## Run parameters",
@@ -1230,6 +1649,142 @@ GenerateQCReport <- function(obj,
   invisible(output_file)
 }
 
+
+# ---- Internal helpers: crowded sample axes -------------------------------
+
+# Longest common prefix of a character vector.
+#' @keywords internal
+#' @noRd
+.qc_common_prefix <- function(x) {
+  x <- as.character(x)
+  if (length(x) < 2 || anyNA(x)) return("")
+  n <- min(nchar(x))
+  if (n < 1) return("")
+  k <- 0L
+  for (i in seq_len(n)) {
+    if (length(unique(substr(x, i, i))) == 1L) k <- i else break
+  }
+  substr(x[1], 1L, k)
+}
+
+# Axis labels for a crowded sample axis. Drops a shared prefix when doing so
+# leaves every name distinct and still readable, and returns a NAMED vector
+# (full name -> label) for scale_*_discrete(labels = ) -- so the data, the
+# tables and the sidecar CSV all keep the real sample names, and only the
+# axis is shortened. Returns the dropped prefix too, so the figure can say
+# what it removed rather than quietly renaming the samples.
+#' @keywords internal
+#' @noRd
+.qc_short_labels <- function(x) {
+  x    <- unique(as.character(x))
+  same <- stats::setNames(x, x)
+  pre  <- .qc_common_prefix(x)
+  if (nchar(pre) < 3) return(list(labels = same, dropped = ""))
+  short <- substring(x, nchar(pre) + 1L)
+  # A prefix that leaves duplicates or near-empty labels is worse than the
+  # crowding it was meant to fix.
+  if (anyDuplicated(short) || any(nchar(short) < 2)) {
+    return(list(labels = same, dropped = ""))
+  }
+  list(labels = stats::setNames(short, x), dropped = pre)
+}
+
+# Cutoff rows for a derived per-cell metric, in the same shape the main
+# cutoffs table uses so the two rbind cleanly. (The complexity score still
+# carries its own copy of this arithmetic -- it predates the helper and is
+# left alone rather than refactored under a shipped metric.)
+#' @keywords internal
+#' @noRd
+.qc_derived_cutoffs <- function(values, sample, metric, mad_multiplier) {
+  sv <- split(values, sample)
+  do.call(rbind, lapply(names(sv), function(nm) {
+    v   <- sv[[nm]]
+    med <- stats::median(v, na.rm = TRUE)
+    m   <- stats::mad(v, na.rm = TRUE)
+    lo  <- max(0, med - mad_multiplier * m)
+    hi  <- med + mad_multiplier * m
+    n_total <- length(v)
+    n_pass  <- sum(v >= lo & v <= hi, na.rm = TRUE)
+    data.frame(sample = nm, metric = metric,
+               median = round(med, 3), mad = round(m, 3),
+               suggest_lo = round(lo, 3), suggest_hi = round(hi, 3),
+               n_total = n_total, n_pass = n_pass,
+               pct_pass = round(100 * n_pass / max(1, n_total), 1),
+               stringsAsFactors = FALSE)
+  }))
+}
+
+# ---- Internal helpers: spatial binning / QC-failure ----------------------
+
+# Bin a spatial frame into square tiles per image and take the median of each
+# metric per tile. Once a section holds tens of thousands of cells every
+# point is sub-pixel, so a per-cell map hides exactly the artifacts worth
+# seeing -- stripes and blocks that follow the imaging fields. A tile map
+# makes those obvious, and costs a few hundred tiles instead of 100k points.
+# Split on sample+image, not image alone: two samples can both call an image
+# "fov1".
+#' @keywords internal
+#' @noRd
+.qc_spatial_bins <- function(spatial_df, metrics, target_bins = 35,
+                             min_cells = 3) {
+  if (is.null(spatial_df) || !length(metrics)) return(NULL)
+  metrics <- intersect(metrics, colnames(spatial_df))
+  if (!length(metrics)) return(NULL)
+  grp <- paste(spatial_df$sample, spatial_df$image, sep = "\r")
+  pieces <- lapply(split(seq_len(nrow(spatial_df)), grp), function(idx) {
+    d  <- spatial_df[idx, , drop = FALSE]
+    rx <- range(d$x, na.rm = TRUE); ry <- range(d$y, na.rm = TRUE)
+    span <- max(diff(rx), diff(ry))
+    if (!is.finite(span) || span <= 0) return(NULL)
+    w   <- span / target_bins
+    key <- paste(floor((d$x - rx[1]) / w), floor((d$y - ry[1]) / w), sep = "_")
+    do.call(rbind, lapply(metrics, function(m) {
+      v   <- suppressWarnings(as.numeric(d[[m]]))
+      med <- tapply(v, key, stats::median, na.rm = TRUE)
+      n   <- tapply(v, key, function(z) sum(is.finite(z)))
+      # A tile holding one or two cells is noise, not a trend.
+      keep <- which(is.finite(med) & n >= min_cells)
+      if (!length(keep)) return(NULL)
+      parts <- do.call(rbind, strsplit(names(med)[keep], "_", fixed = TRUE))
+      data.frame(
+        sample = d$sample[1], image = d$image[1], metric = m,
+        x = rx[1] + (as.numeric(parts[, 1]) + 0.5) * w,
+        y = ry[1] + (as.numeric(parts[, 2]) + 0.5) * w,
+        w = w, value = as.numeric(med[keep]), n = as.integer(n[keep]),
+        stringsAsFactors = FALSE, row.names = NULL)
+    }))
+  })
+  out <- do.call(rbind, pieces)
+  if (is.null(out) || !nrow(out)) NULL else out
+}
+
+# How many of the suggested cutoffs each cell fails. Mirrors ApplyQCFilters'
+# skip rules deliberately -- a missing, inverted or degenerate cutoff filters
+# nothing there, so it must not count as a failure here either, or the map
+# would show cells being dropped that filtering would actually keep.
+#' @keywords internal
+#' @noRd
+.qc_fail_counts <- function(spatial_df, cutoffs_df) {
+  if (is.null(spatial_df) || is.null(cutoffs_df)) return(NULL)
+  metrics <- intersect(unique(cutoffs_df$metric), colnames(spatial_df))
+  if (!length(metrics)) return(NULL)
+  n_fail <- integer(nrow(spatial_df))
+  n_used <- 0L
+  for (m in metrics) {
+    v     <- suppressWarnings(as.numeric(spatial_df[[m]]))
+    cut_m <- cutoffs_df[cutoffs_df$metric == m, , drop = FALSE]
+    ix    <- match(spatial_df$sample, cut_m$sample)
+    lo    <- cut_m$suggest_lo[ix]
+    hi    <- cut_m$suggest_hi[ix]
+    usable <- is.finite(lo) & is.finite(hi) & hi > lo
+    if (!any(usable, na.rm = TRUE)) next
+    n_used <- n_used + 1L
+    fail   <- usable & is.finite(v) & (v < lo | v > hi)
+    n_fail <- n_fail + as.integer(fail %in% TRUE)
+  }
+  if (!n_used) return(NULL)
+  list(n_fail = n_fail, n_metrics = n_used)
+}
 
 # ---- Internal helpers: edge / hole sections ------------------------------
 

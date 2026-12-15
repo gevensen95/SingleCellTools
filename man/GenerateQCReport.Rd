@@ -21,6 +21,7 @@ GenerateQCReport(
   log_skewed = TRUE,
   log_threshold = 10,
   spatial_max_cols = 3,
+  spatial_metrics = NULL,
   complexity_score = TRUE
 )
 }
@@ -102,6 +103,17 @@ Default 10 (i.e., the metric's max is more than 10x its median).}
 \item{spatial_max_cols}{Maximum number of spatial-QC panels per row.
 Default 3 — caps facet density to keep panels wide enough that the
 FOV/sample names aren't truncated.}
+
+\item{spatial_metrics}{Which metrics to draw spatial maps for, one map
+per metric under its own subheading. \code{NULL} (default) uses the
+resolved \code{nFeature*} and \code{nCount*} columns -- features
+answer \"how much was detected here\" and counts \"how much was
+captured here\", and the two disagreeing is itself informative. Pass a
+subset (or any other \code{metadata_cols} entry present on the
+samples, e.g. \code{\"volume\"} for MERFISH) to change that; names
+that aren't present are dropped with a message. Each map is a full
+per-cell scatter over every FOV, so each one costs real file size --
+this is the lever if a report gets too large to move around.}
 
 \item{complexity_score}{Logical; if TRUE (default), derive a
 \code{log10GenesPerUMI} "complexity" (a.k.a. novelty) score per cell --
@@ -185,6 +197,20 @@ self-contained HTML file with no external assets, so it can be emailed
 or copied to a share as-is, and it has a print stylesheet (the sidebar
 is dropped, sections avoid page breaks) for saving to PDF.
 
+\strong{Many samples.} Figure heights have always scaled with panel
+count, but the width is fixed, so past about a dozen samples each one
+gets a quarter inch of a nine-inch axis: rotated names overlap, the
+leftmost runs off the device and is clipped mid-word, and bar value
+labels collide. Above 12 samples the report therefore puts samples on
+the \emph{y} axis in the cell-count and violin sections, giving every
+name the full width of the column and growing the figure downwards
+instead; it also drops a prefix shared by every sample name from the
+axis labels (noted in the figure caption -- tables and the sidecar CSV
+keep the full names). Above 15 samples the correlation heatmap drops its
+per-cell numbers, which are unreadable at that size, and orders rows and
+columns by hierarchical clustering so block structure is visible. All
+three are automatic; a report with fewer samples is unchanged.
+
 Sections included:
 \enumerate{
 \item Overview table — cells, genes, median QC metrics per sample.
@@ -193,6 +219,8 @@ Sections included:
 \item Density overlay — same metrics, all samples overlaid in one panel.
 \item QC scatters: \code{nCount_RNA} vs \code{nFeature_RNA}, and
 \code{percent.mt} vs \code{nFeature_RNA}.
+\item QC scatter: cell volume vs \code{nCount} (segmentation-based
+platforms only).
 \item Top \code{top_n_genes} expressed genes per sample.
 \item Suggested filtering cutoffs (median ± \code{mad_multiplier} * MAD)
 and the cells that would survive each cutoff. When
@@ -214,8 +242,32 @@ and the \\% flagged, plus a spatial map coloured by ring.
 bordering internal gaps, and -- when both columns exist -- how many
 spots per sample survive both filters.
 \item Sample-sample pseudobulk correlation heatmap (>= 2 samples).
-\item Spatial QC maps per FOV (if \code{obj@images} is populated).
+\item Spatial QC maps per FOV (if \code{obj@images} is populated):
+one per-cell map and one binned tile map per metric in
+\code{spatial_metrics}. The tile map is what reveals stripe and
+block artifacts following the imaging fields, which a per-cell map
+hides once each cell is sub-pixel.
+\item QC-failed cells: where the cells outside the suggested cutoffs
+sit, per sample and on the tissue. Uses the same skip rules as
+\code{\link{ApplyQCFilters}}, so a degenerate or missing cutoff
+counts as no failure.
 \item Run parameters — the call that produced the report.
 \item Session info appendix.
 }
+
+\strong{Auto-detected extra metrics.} Two more per-cell metrics are
+derived when the data supports them, and ride through the violin,
+density and cutoff sections like any other. \code{percent.blank} is the
+share of a cell's counts coming from negative-control probes
+(MERFISH \code{Blank-*}, Xenium \code{NegControlProbe_*} /
+\code{NegControlCodeword_*}) -- the platform's own false-positive
+measure. Nothing in this package strips those probes, so their presence
+also means they are inflating \code{nCount} and riding through
+normalization and clustering; a message says so when any are found.
+\code{transcripts_per_volume} is \code{nCount} divided by the
+segmented cell volume (or area), which separates a genuinely small cell
+from a large badly imaged one. Note the volume comes from the same
+segmentation mask as the counts, so a cell merged with its neighbour has
+roughly double of both and the ratio looks normal -- that failure shows
+up in the nCount-vs-volume scatter instead.
 }

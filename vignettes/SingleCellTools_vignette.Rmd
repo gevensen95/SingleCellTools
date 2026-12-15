@@ -962,7 +962,9 @@ Three functions form a self-contained QC pipeline: `GenerateQCReport()` picks cu
 
 ### 5.1 `GenerateQCReport()`
 
-Produces a self-contained HTML report of per-sample QC — per-metric distributions, log-skew-aware transformation, spatial QC when applicable, doublet call summaries — plus a table of **recommended filter cutoffs** built from `median ± mad_multiplier × MAD` per (sample, metric).
+Produces a self-contained HTML report of per-sample QC — per-metric distributions, log-skew-aware transformation, doublet call summaries, and, where the data supports it, spatial QC maps, binned tile maps and a map of which cells fall outside the suggested cutoffs — plus a table of **recommended filter cutoffs** built from `median ± mad_multiplier × MAD` per (sample, metric). The report opens with a sidebar listing every section.
+
+Two metrics are derived automatically when the data allows. `percent.blank` is the share of a cell's counts coming from negative-control probes (MERFISH `Blank-*`, Xenium `NegControlProbe_*`); finding any also means they are inflating `nCount` and everything computed from it, and the function says so. `transcripts_per_volume` is `nCount` over segmented cell volume, which separates a genuinely small cell from a large badly imaged one.
 
 ```{r, eval=FALSE}
 GenerateQCReport(
@@ -1613,10 +1615,40 @@ enrich <- NeighborhoodEnrichment(
   assign_niches = TRUE,     # k-means clustering of neighborhood vectors
   n_niches      = 6
 )
-enrich$z                      # source x target enrichment z-score matrix
-enrich$results                 # same info as a long-form data frame (focal, neighbor, observed, expected, z, p, padj)
+enrich$z                       # source x target enrichment z-score matrix
+enrich$log2oe                  # log2((observed + 1) / (expected + 1)), comparable across samples
+enrich$results                 # long-form data frame (focal, neighbor, observed, expected, z, p, padj, log2oe)
+enrich$n_cells                 # cells per label, so a pair's counts sit next to its statistics
 obj <- enrich$obj              # a copy of `obj` with niche labels already written to meta.data$niche
+
+PlotNeighborhoodEnrichment(enrich)                      # z, with significance stars from padj
+PlotNeighborhoodEnrichment(enrich, value = "log2oe")    # for comparing panels across samples
 ```
+
+**Read `strata` before you trust the default.** The default null shuffles
+labels across the whole FOV, so any enrichment that merely follows anatomy —
+grey versus white matter, cortex versus medulla — comes out strongly
+significant while saying nothing about the question you asked. `strata`
+restricts each shuffle to cells that share a stratum, holding that structure
+fixed so the test measures only what sits on top of it:
+
+```{r, eval=FALSE}
+enrich <- NeighborhoodEnrichment(
+  obj,
+  group.by = "cell_type",
+  strata   = c("section_id", "matter"),  # interaction of these columns, within each FOV
+  max_dist = 30,                         # microns; stops a cell at one section's edge
+                                         # counting neighbours on the next section over
+  per_fov  = TRUE                        # also return each FOV's own statistics
+)
+enrich$per_fov_results   # fov, focal, neighbor, observed, expected, z, log2oe, n_focal, n_neighbor
+```
+
+Two further notes. `z` grows with cell number, so two samples differing in
+cell density are not comparable on `z` even with identical neighbourhoods —
+use `log2oe` for that. And cells whose stratum is `NA` keep their label in
+every permutation rather than being dropped, which quietly weakens the null;
+the function reports how many there were, so check that number is small.
 
 ### 12.6 Niche Co-expression — `NicheCoExpress()`
 

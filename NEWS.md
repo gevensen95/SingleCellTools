@@ -35,6 +35,63 @@
   backslash is an escape character -- paths are now normalised to forward
   slashes, which a Windows temp directory needs.
 
+  Reports with many samples get three automatic adjustments. Figure
+  heights already scaled with panel count, but the width is fixed at nine
+  inches, so past about a dozen samples each one gets a quarter inch:
+  rotated names overlap, the leftmost runs off the device and is clipped
+  mid-word, and bar value labels collide. Above 12 samples the cell-count
+  and violin sections now put samples on the y axis, which gives every name
+  the full width of the column and grows the figure downwards, and a prefix
+  shared by every sample name is dropped from the axis labels and noted in
+  the figure caption (tables and the sidecar CSV keep the full names).
+  Above 15 samples the correlation heatmap drops its per-cell numbers --
+  36 samples is 1296 overlapping labels -- and orders rows and columns by
+  hierarchical clustering so block structure is visible. Reports with fewer
+  samples render exactly as before.
+
+  The Spatial QC section now draws one map per metric, each under its own
+  subheading, instead of a single map coloured by whichever metric happened
+  to come first in `metadata_cols` (in practice always `nFeature`). A new
+  `spatial_metrics` argument chooses them; the default is the resolved
+  `nFeature*` and `nCount*` columns, and any other `metadata_cols` entry
+  present on the samples can be named instead (`"volume"` for MERFISH, say).
+  Colour is clipped to each metric's 1st-99th percentile, so a handful of
+  very bright cells no longer flatten every real difference into the bottom
+  of the ramp, and the ramp switches to log when the clipped range still
+  spans more than a decade -- clipping guarantees no zeros are left for the
+  log to drop. The clip range is stated in the figure caption. Each map is a
+  full per-cell scatter over every FOV, so `spatial_metrics` is also the
+  lever when a spatial report gets too large to move around.
+
+  Five further additions, all automatic and all skipped when the data
+  doesn't support them:
+
+  - A binned tile map beside each per-cell spatial map (median per tile,
+    tiles of at least 3 cells). Once a section holds tens of thousands of
+    cells every point is sub-pixel, so the per-cell map hides exactly the
+    stripe and block artifacts that follow the imaging fields; the tile map
+    shows them, and costs a few hundred tiles instead of 100k points.
+  - A "QC-failed cells" section: per-sample counts and a map of where the
+    cells outside the suggested cutoffs sit. Failures clustered at an edge,
+    a fold or one region mean the cutoffs are catching an artifact rather
+    than bad cells. It mirrors `ApplyQCFilters()`'s skip rules, so a
+    degenerate or missing cutoff counts as no failure here either.
+  - `percent.blank`, the share of each cell's counts coming from
+    negative-control probes (MERFISH `Blank-*`, Xenium `NegControlProbe_*`
+    / `NegControlCodeword_*`). Nothing in this package strips those probes,
+    so finding them also means they are inflating `nCount` and riding
+    through normalization and clustering -- a message now says so.
+  - `transcripts_per_volume`, `nCount` over segmented cell volume or area,
+    which separates a genuinely small cell from a large badly imaged one.
+    Volume comes from the same mask as the counts, so this finds
+    under-filled cells, not segmentation merges.
+  - A cell-volume vs `nCount` scatter, which is where merges do show up.
+
+  The density overlay drops its legend above 12 samples. One entry per
+  sample was taking nearly half the figure width, squeezing the panels that
+  carry the signal, and no reader can match a curve to a name among that
+  many near-identical colours anyway.
+
   The section order changed in one place: the call that produced the report
   now appears as "Run parameters" at the end, beside the session info,
   rather than at the top.

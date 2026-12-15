@@ -381,6 +381,7 @@ GenerateQCReport(vis,
                  output_file      = "qc/visium_qc.html",
                  metadata_cols    = c("nFeature_Spatial", "nCount_Spatial",
                                       "percent.mt"),
+                 spatial_metrics  = c("nFeature_Spatial", "nCount_Spatial"),
                  spatial_max_cols = 3)
 
 vis_filt <- ApplyQCFilters(vis, cutoffs = "qc/visium_qc_cutoffs.csv")
@@ -390,6 +391,18 @@ QCComparePlots(vis, vis_filt,
 
 `QCComparePlots()` already log-scales `nCount_Spatial` / `nFeature_Spatial` by
 default. `spatial_max_cols` controls the report's spatial panel grid.
+
+`spatial_metrics` chooses which metrics get a spatial map — one per metric,
+each under its own subheading, defaulting to the resolved `nFeature*` and
+`nCount*` columns. Each map is a full per-cell scatter over every FOV, so
+this is also the lever when a spatial report grows too large to email. Each
+map is followed by a **binned** version (median per tile): once a section
+holds tens of thousands of cells every point is sub-pixel, and the per-cell
+map hides exactly the stripe and block artifacts that follow the imaging
+fields. The report also gains a **QC-failed cells** section showing where
+the cells outside the suggested cutoffs sit — failures clustered at a
+section edge, a fold or one region mean the cutoffs are catching an artifact
+rather than bad cells.
 
 One judgement call specific to spatial: a low-count spot at the tissue edge is
 usually an artifact, while a low-count spot in the middle of dense tissue may
@@ -458,9 +471,17 @@ calling every small gap a hole. If a marker reliably marks the structure you
 out:
 
 ```{r, eval=FALSE}
-detect_tissue_holes(obj, exclude_gene = "Pecam1",
+# One marker is often too sparse to clear the cutoff on every vessel ring;
+# several are scored on their per-cell mean, which is more robust.
+detect_tissue_holes(obj, exclude_gene = c("Pecam1", "Cdh5"),
                     exclude_gene_threshold = 1)
 ```
+
+There is deliberately no default marker: the right gene is tissue- and
+species-specific, and a wrong one silently keeps real tears while dropping
+real anatomy. With `exclude_gene = NULL` every hole is treated as a tear, so
+on liver, kidney or anything else with vessel or duct lumens, set it — or
+those lumens cost you their border spots.
 
 Both detectors add a label rather than removing cells, deliberately — inspect
 the labels spatially before subsetting on them.
