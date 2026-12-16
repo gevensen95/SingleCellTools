@@ -331,6 +331,18 @@
 #'   present are dropped with a message. Each map is a full
 #'   per-cell scatter over every FOV, so each one costs real file size --
 #'   this is the lever if a report gets too large to move around.
+#' @param section_col Metadata column naming one contiguous piece of
+#'   tissue, used to group cells when measuring \code{neighbor_distance}.
+#'   Default \code{"section_id"}, which \code{\link{SplitSections}} writes;
+#'   \code{NULL}, or a name that isn't present, falls back to grouping by
+#'   sample and image. This matters whenever one image holds more than one
+#'   piece of tissue -- a slide carrying several serial sections is the
+#'   usual case, and is exactly what \code{\link{SplitSections}} exists to
+#'   label. Grouping by image there measures across the gap between
+#'   sections, so a cell at a section edge finds a neighbour in the next
+#'   section and reads as interior, blunting the signal the metric is for.
+#'   Only \code{neighbor_distance} is affected; every other metric is
+#'   computed from a single cell's own counts.
 #' @param spatial_max_cols Maximum number of spatial-QC panels per row.
 #'   Default 3 — caps facet density to keep panels wide enough that the
 #'   FOV/sample names aren't truncated.
@@ -374,6 +386,7 @@ GenerateQCReport <- function(obj,
                              log_threshold    = 10,
                              spatial_max_cols = 3,
                              spatial_metrics  = NULL,
+                             section_col      = "section_id",
                              complexity_score = TRUE) {
 
   if (!requireNamespace("rmarkdown", quietly = TRUE)) {
@@ -1065,6 +1078,14 @@ GenerateQCReport <- function(obj,
           has <- length(lc) == 2 && lc[2] %in% colnames(s$md)
           coords[[lc[1]]] <- if (has) suppressWarnings(as.integer(s$md[coords$cell, lc[2]])) else NA_integer_
         }
+        # What counts as one contiguous piece of tissue, for the spacing
+        # metric. A slide carrying several serial sections is one image
+        # holding several pieces, so grouping by image would measure across
+        # the gaps between them. Falls back to the sample name, which is
+        # what the grouping was before.
+        coords$qc_section <- if (!is.null(section_col) &&
+                                 section_col %in% colnames(s$md))
+          as.character(s$md[coords$cell, section_col]) else s$name
         coords$sample <- s$name
         coords$image  <- img_name
         coords
@@ -1086,8 +1107,16 @@ GenerateQCReport <- function(obj,
   neighbor_grid <- FALSE
   neighbor_modal_share <- NA_real_
   if (!is.null(spatial_df)) {
+    nn_group <- paste(spatial_df$qc_section, spatial_df$image, sep = "\r")
+    n_pieces <- length(unique(nn_group))
+    if (!("neighbor_distance" %in% metadata_cols) &&
+        n_pieces > length(unique(spatial_df$image))) {
+      message("--- neighbor_distance: measuring spacing within ", n_pieces,
+              " section(s) across ", length(unique(spatial_df$image)),
+              " image(s) ---")
+    }
     nn_d <- if ("neighbor_distance" %in% metadata_cols) NULL else
-      .qc_neighbor_distance(spatial_df, k = 6)
+      .qc_neighbor_distance(spatial_df, k = 6, group = nn_group)
     if (!is.null(nn_d) && any(is.finite(nn_d))) {
       spatial_df$neighbor_distance <- nn_d
       spatial_extra <- c(spatial_extra, "neighbor_distance")
@@ -1245,7 +1274,18 @@ GenerateQCReport <- function(obj,
     top_ncol     <- min(3, n_smp)
     top_nrow     <- ceiling(n_smp / top_ncol)
     # ~0.18 in per gene label + 0.8 in for axis/title/padding
+    # Capped the way the violin, cell-count and correlation figures already
+    # are. Without it 36 samples asked for a 52.8-inch figure: three times
+    # the height of a window, and a raster that size holding every point in
+    # the data is what turns a report into something nobody can open.
     top_genes_fig_h <- max(4, top_nrow * (top_n_genes * 0.18 + 0.8))
+    if (top_genes_fig_h > 30) {
+      message("--- Top-expressed-genes figure capped at 30in (wanted ",
+              sprintf("%.0f", top_genes_fig_h), "in for ", n_smp,
+              " samples); gene labels will be dense. Lower `top_n_genes`, ",
+              "or split the report, to make it readable. ---")
+      top_genes_fig_h <- 30
+    }
   } else {
     top_ncol        <- 1
     top_genes_fig_h <- 4
@@ -1343,6 +1383,17 @@ GenerateQCReport <- function(obj,
     panel_in <- max(2, (fig_w - 0.5) / spatial_ncol)
     # +1.5 in for title + subtitle + legend + strip strip.
     spatial_fig_h      <- panel_in * spatial_nrow + 1.5
+    # Same cap, and it matters more here: every metric costs a per-cell map
+    # AND a binned map, and the edge, hole and QC-failed maps are the same
+    # shape again -- so an uncapped height is paid seven times over.
+    if (spatial_fig_h > 30) {
+      message("--- Spatial figures capped at 30in (wanted ",
+              sprintf("%.0f", spatial_fig_h), "in for ", n_facets,
+              " panels at ", spatial_ncol, " per row). Raise ",
+              "`spatial_max_cols` for shorter figures with smaller panels, ",
+              "or report fewer sections at once. ---")
+      spatial_fig_h <- 30
+    }
     # Font size: 1 col -> 14pt; each extra col drops 2pt; floor at 7pt.
     spatial_strip_size <- max(7, 16 - 2 * spatial_ncol)
   }
@@ -2182,6 +2233,40 @@ GenerateQCReport <- function(obj,
   out_name <- basename(output_file)
   if (!dir.exists(out_dir)) dir.create(out_dir, recursive = TRUE)
 
+  # ---- Make sure a bitmap device actually works --------------------------
+  # knitr opens png() for every figure. When the default device can't open --
+  # headless macOS or an SSH session where neither quartz nor X11 is
+  # available -- png() emits a warning and the figures come out through some
+  # other path that compresses far worse. The render still succeeds, so the
+  # only symptom is the file size: a 36-section spatial report came out at
+  # 437 MB instead of ~30 MB, with nothing but
+  # "unable to open connection to X11 display ''" to go on. Probe it here
+  # and switch to cairo for the duration rather than let that happen
+  # silently. The option is restored on exit either way.
+  png_ok <- tryCatch({
+    tf <- tempfile(fileext = ".png")
+    grDevices::png(tf); grDevices::dev.off(); unlink(tf)
+    TRUE
+  }, error = function(e) FALSE, warning = function(w) FALSE)
+  if (!png_ok) {
+    if (isTRUE(capabilities("cairo"))) {
+      message("--- Default bitmap device could not open; using cairo for ",
+              "this render. ---")
+      message("    Left alone this still produces a report, but the figures ",
+              "compress badly and the file can be an order of magnitude ",
+              "larger than it should be.")
+      old_bitmap <- getOption("bitmapType")
+      on.exit(options(bitmapType = old_bitmap), add = TRUE)
+      options(bitmapType = "cairo")
+    } else {
+      warning("No working bitmap device (and cairo is unavailable), so ",
+              "figures may render poorly or the report may be far larger ",
+              "than expected. On a headless session try installing a cairo-",
+              "capable R, or run where quartz/X11 is available.",
+              call. = FALSE)
+    }
+  }
+
   message(sprintf("--- Rendering report to %s ---", output_file))
   # Best-effort: activate the `pandoc` R package's own managed pandoc binary
   # for this render, if that package is installed. rmarkdown::render()
@@ -2600,11 +2685,19 @@ GenerateQCReport <- function(obj,
 # over-segmentation, large spacing is a tear or a detached edge.
 #' @keywords internal
 #' @noRd
-.qc_neighbor_distance <- function(spatial_df, k = 6L) {
+.qc_neighbor_distance <- function(spatial_df, k = 6L, group = NULL) {
   if (is.null(spatial_df) || !nrow(spatial_df)) return(NULL)
   if (!requireNamespace("RANN", quietly = TRUE)) return(NULL)
   out <- rep(NA_real_, nrow(spatial_df))
-  grp <- paste(spatial_df$sample, spatial_df$image, sep = "\r")
+  # `group` is what counts as one contiguous piece of tissue. It defaults to
+  # sample + image, but an image is not always a piece of tissue: a slide
+  # carrying several serial sections is one image holding several, and
+  # SplitSections() exists precisely because of that. Measuring across a
+  # section boundary finds a neighbour in the next piece of tissue, which
+  # makes an edge cell read as an interior one -- blunting exactly the
+  # signal this metric is for. Callers that know the section pass it in.
+  grp <- if (is.null(group)) paste(spatial_df$sample, spatial_df$image, sep = "\r")
+         else as.character(group)
   for (idx in split(seq_len(nrow(spatial_df)), grp)) {
     xy <- as.matrix(spatial_df[idx, c("x", "y"), drop = FALSE])
     ok <- stats::complete.cases(xy)

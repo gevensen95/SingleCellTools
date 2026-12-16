@@ -371,6 +371,52 @@ test_that(".qc_neighbor_distance scales with spacing and never crosses images", 
   expect_equal(nd2[1:100], nd2[101:200])
 })
 
+test_that(".qc_neighbor_distance measures within the group it is given", {
+  .skip_if_missing("RANN")
+  # Two sections inside ONE image: a slide carrying serial sections, which
+  # is what SplitSections() labels. Placed one pitch apart so cells at the
+  # boundary of one find neighbours in the other. The gap has to be smaller
+  # than the in-section spacing for grouping to matter at all, which is why
+  # this went unnoticed on a real 36-section dataset -- there the sections
+  # were far enough apart that it touched 0.018% of cells.
+  a <- .qc_grid_fixture(sample = "s1", image = "i1")
+  b <- .qc_grid_fixture(sample = "s1", image = "i1")
+  b$x <- b$x + 10
+  b$cell <- paste0("b", seq_len(nrow(b)))
+  two <- rbind(a, b)
+  sect <- rep(c("secA", "secB"), each = nrow(a))
+
+  by_image   <- .qc_neighbor_distance(two, k = 6)
+  by_section <- .qc_neighbor_distance(two, k = 6, group = sect)
+
+  expect_false(isTRUE(all.equal(by_image, by_section)))
+  # Grouping by image reaches into the next piece of tissue, so it can only
+  # ever find a CLOSER neighbour -- which makes an edge cell read as an
+  # interior one, blunting exactly the signal the metric exists for.
+  expect_true(all(by_image <= by_section + 1e-9))
+  # And only at the boundary: interior cells have their six nearest within
+  # their own section either way.
+  expect_lt(sum(abs(by_image - by_section) > 1e-9), nrow(two) / 2)
+})
+
+test_that(".qc_neighbor_distance is unchanged when a group adds nothing", {
+  .skip_if_missing("RANN")
+  # Sections far apart: no cell can reach across, so the grouping is moot.
+  a <- .qc_grid_fixture(sample = "s1", image = "i1")
+  b <- .qc_grid_fixture(sample = "s1", image = "i1")
+  b$x <- b$x + 5000
+  b$cell <- paste0("b", seq_len(nrow(b)))
+  far  <- rbind(a, b)
+  sect <- rep(c("secA", "secB"), each = nrow(a))
+  expect_equal(.qc_neighbor_distance(far, k = 6),
+               .qc_neighbor_distance(far, k = 6, group = sect))
+
+  # And one section per image resolves exactly as the default did before
+  # the `group` argument existed.
+  expect_equal(.qc_neighbor_distance(a, k = 6),
+               .qc_neighbor_distance(a, k = 6, group = a$sample))
+})
+
 test_that(".qc_neighbor_distance declines to guess with too few points", {
   .skip_if_missing("RANN")
   tiny <- .qc_grid_fixture(side = 1)

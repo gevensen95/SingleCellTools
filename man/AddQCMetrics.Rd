@@ -13,6 +13,7 @@ AddQCMetrics(
   mt_pattern = NULL,
   rb_pattern = NULL,
   hb_pattern = NULL,
+  section_col = "section_id",
   overwrite = FALSE,
   verbose = TRUE
 )
@@ -37,6 +38,18 @@ the column the report expects.}
 \item{mt_pattern, rb_pattern, hb_pattern}{Regular expressions for
 mitochondrial, ribosomal and haemoglobin genes. \code{NULL} (default)
 picks the pattern matching the object's feature naming -- see above.}
+
+\item{section_col}{Metadata column naming one contiguous piece of
+tissue, used to group cells when measuring \code{neighbor_distance}.
+Default \code{"section_id"}, which \code{\link{SplitSections}} writes;
+\code{NULL}, or a name that isn't present, falls back to the image.
+One image is not always one piece of tissue -- a slide carrying
+several serial sections is one image holding several -- and grouping
+by image there measures across the gap between them, so a cell at a
+section edge finds a neighbour in the next section and reads as
+interior. Only \code{neighbor_distance} is affected; every other
+metric comes from a single cell's own counts and is identical however
+the object is grouped or split.}
 
 \item{overwrite}{Logical; if \code{FALSE} (default) a metric already
 present in \code{meta.data} is left alone, so this is safe to re-run and
@@ -114,6 +127,18 @@ looks like a very small whole-transcriptome experiment.
 survived. Detection falls back to measuring spot spacing, which is
 reliable but not free; naming the platform skips it.
 }
+
+\strong{On a targeted panel, two of these metrics largely restate
+sequencing depth.} \code{nFeature} is capped by the panel while
+\code{nCount} is not, so \code{log10GenesPerUMI} falls as depth rises,
+and twenty genes hold a large share of a hundred counts almost by
+construction. Across 36 MERSCOPE sections both tracked
+\code{transcripts_per_volume} closely (Spearman -0.91 and -0.67), while
+\code{neighbor_distance} did not (-0.07). Read as independent signals
+they make one shallow section look like three separate problems -- in
+the triage list, and again in the joint-survival counts. Prefer
+\code{nCount} for depth-based filtering and treat the other two as
+context. A message says this when the platform is a panel.
 
 \strong{Multiome} objects are handled by resolving the gene-indexed and
 peak assays separately, the same way \code{\link{GenerateQCReport}} does.

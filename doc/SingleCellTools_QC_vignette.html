@@ -494,6 +494,27 @@ which then looks like a very small whole-transcriptome experiment.</li>
 <li><strong>Grid vs segmented geometry</strong> when no volume column
 survived.</li>
 </ul>
+<p><strong>On a targeted panel, two of these metrics largely restate
+sequencing depth.</strong> <code>nFeature</code> is capped by the panel
+while <code>nCount</code> isn’t, so <code>log10GenesPerUMI</code> falls
+as depth rises, and twenty genes hold a large share of a hundred counts
+almost by construction. Across 36 MERSCOPE sections both tracked
+<code>transcripts_per_volume</code> closely (Spearman −0.91 and −0.67)
+while <code>neighbor_distance</code> did not (−0.07). Read as
+independent signals they make one shallow section look like three
+separate problems — in the triage list, and again in the joint-survival
+counts. Prefer <code>nCount</code> for depth-based filtering and treat
+the other two as context; <code>AddQCMetrics()</code> says so when it
+detects a panel.</p>
+<p><strong>If your slides carry several sections each, pass
+<code>section_col</code>.</strong> One image is not always one piece of
+tissue — a Vizgen slide with five serial sections is one image holding
+five — and <code>neighbor_distance</code> has to know where one piece
+ends, or a cell at a section edge finds a neighbour in the next section
+and reads as interior. The default <code>&quot;section_id&quot;</code> is what
+<code>SplitSections()</code> writes, so this usually just works; the
+function reports the grouping either way. Nothing else is affected, so
+splitting the object by section changes no other metric.</p>
 <p>It also picks the mitochondrial pattern that matches your features.
 The loaders default to <code>&quot;^mt-&quot;</code> — lowercase, mouse — and
 <code>PercentageFeatureSet()</code> is case-sensitive, so <strong>human

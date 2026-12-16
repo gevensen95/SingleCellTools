@@ -63,6 +63,18 @@
 #'     reliable but not free; naming the platform skips it.
 #' }
 #'
+#' \strong{On a targeted panel, two of these metrics largely restate
+#' sequencing depth.} \code{nFeature} is capped by the panel while
+#' \code{nCount} is not, so \code{log10GenesPerUMI} falls as depth rises,
+#' and twenty genes hold a large share of a hundred counts almost by
+#' construction. Across 36 MERSCOPE sections both tracked
+#' \code{transcripts_per_volume} closely (Spearman -0.91 and -0.67), while
+#' \code{neighbor_distance} did not (-0.07). Read as independent signals
+#' they make one shallow section look like three separate problems -- in
+#' the triage list, and again in the joint-survival counts. Prefer
+#' \code{nCount} for depth-based filtering and treat the other two as
+#' context. A message says this when the platform is a panel.
+#'
 #' \strong{Multiome} objects are handled by resolving the gene-indexed and
 #' peak assays separately, the same way \code{\link{GenerateQCReport}} does.
 #' Gene-indexed metrics are computed from the gene assay regardless of which
@@ -81,6 +93,17 @@
 #' @param top_n_genes N for \code{pct_counts_in_top_N}. Default 20, matching
 #'   \code{\link{GenerateQCReport}}'s own default so the column it writes is
 #'   the column the report expects.
+#' @param section_col Metadata column naming one contiguous piece of
+#'   tissue, used to group cells when measuring \code{neighbor_distance}.
+#'   Default \code{"section_id"}, which \code{\link{SplitSections}} writes;
+#'   \code{NULL}, or a name that isn't present, falls back to the image.
+#'   One image is not always one piece of tissue -- a slide carrying
+#'   several serial sections is one image holding several -- and grouping
+#'   by image there measures across the gap between them, so a cell at a
+#'   section edge finds a neighbour in the next section and reads as
+#'   interior. Only \code{neighbor_distance} is affected; every other
+#'   metric comes from a single cell's own counts and is identical however
+#'   the object is grouped or split.
 #' @param mt_pattern,rb_pattern,hb_pattern Regular expressions for
 #'   mitochondrial, ribosomal and haemoglobin genes. \code{NULL} (default)
 #'   picks the pattern matching the object's feature naming -- see above.
@@ -107,6 +130,7 @@ AddQCMetrics <- function(obj,
                          mt_pattern  = NULL,
                          rb_pattern  = NULL,
                          hb_pattern  = NULL,
+                         section_col = "section_id",
                          overwrite   = FALSE,
                          verbose     = TRUE) {
   platform <- match.arg(platform)
@@ -122,6 +146,7 @@ AddQCMetrics <- function(obj,
       AddQCMetrics(obj[[i]], platform = platform, assay = assay,
                    top_n_genes = top_n_genes, mt_pattern = mt_pattern,
                    rb_pattern = rb_pattern, hb_pattern = hb_pattern,
+                   section_col = section_col,
                    overwrite = overwrite, verbose = verbose)
     })
     names(out) <- nms
@@ -271,7 +296,16 @@ AddQCMetrics <- function(obj,
 
   # ---- Local spacing ------------------------------------------------------
   if (!is.null(coords)) {
-    nd <- .qc_neighbor_distance(coords, k = 6)
+    # One image is not always one piece of tissue: a slide carrying several
+    # serial sections is one image holding several, which is what
+    # SplitSections() labels. Group by section where we can, so spacing is
+    # never measured across the gap between two pieces of tissue.
+    sect <- if (!is.null(section_col) && section_col %in% colnames(obj@meta.data))
+      as.character(obj@meta.data[coords$cell, section_col]) else coords$image
+    nn_group <- paste(sect, coords$image, sep = "\r")
+    say(sprintf("  neighbor_distance: measuring within %d piece(s) of tissue across %d image(s).",
+                length(unique(nn_group)), length(unique(coords$image))))
+    nd <- .qc_neighbor_distance(coords, k = 6, group = nn_group)
     if (!is.null(nd)) {
       share <- .qc_grid_share(nd)
       if (isTRUE(share > 0.4)) {
@@ -286,6 +320,22 @@ AddQCMetrics <- function(obj,
     }
   } else if (!identical(spec$geometry, "none")) {
     say("  neighbor_distance: no usable coordinates on this object, skipped.")
+  }
+
+  # On a targeted panel the two "complexity" metrics are largely restating
+  # sequencing depth. nFeature is capped by the panel while nCount is not,
+  # so log10GenesPerUMI falls as depth rises, and twenty genes hold a large
+  # share of a hundred counts almost by construction. Measured across 36
+  # MERSCOPE sections they tracked transcripts_per_volume at rho -0.91 and
+  # -0.67. Worth saying, because read as independent signals they make one
+  # shallow section look like three separate problems.
+  if (isTRUE(spec$panel) && spec$gene_indexed) {
+    say("  Note: on a targeted panel, log10GenesPerUMI and ",
+        sprintf("pct_counts_in_top_%d ", top_n_genes),
+        "move with sequencing depth even when the biology is identical ",
+        "(nFeature is capped by the panel, nCount is not). Read them ",
+        "alongside transcripts_per_volume rather than as independent ",
+        "quality signals, and prefer nCount for depth-based filtering.")
   }
 
   say(sprintf("--- %d metric(s) added ---", n_added))
