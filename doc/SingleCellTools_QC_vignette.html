@@ -357,7 +357,9 @@ thinks about QC</a></li>
 <ul>
 <li>2.1 <a href="#id_21-plotqcmetrics--the-30-second-look"><code>PlotQCMetrics()</code>
 — the 30-second look</a></li>
-<li>2.2 <a href="#id_22-generateqcreport--the-real-report"><code>GenerateQCReport()</code>
+<li>2.2 <a href="#id_22-addqcmetrics--compute-the-metrics-first"><code>AddQCMetrics()</code>
+— compute the metrics first</a></li>
+<li>2.3 <a href="#id_23-generateqcreport--the-real-report"><code>GenerateQCReport()</code>
 — the real report</a></li>
 </ul></li>
 <li><a href="#id_3-choosing-cutoffs">Choosing cutoffs</a></li>
@@ -463,45 +465,121 @@ investing in the full report.</p>
 <span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>              <span class="at">qc_cols  =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_RNA&quot;</span>, <span class="st">&quot;nCount_RNA&quot;</span>, <span class="st">&quot;percent.mt&quot;</span>),</span>
 <span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>              <span class="at">ncol     =</span> <span class="dv">3</span>)</span></code></pre></div>
 </div>
+<div id="addqcmetrics-compute-the-metrics-first" class="section level3">
+<h3>2.2 <code>AddQCMetrics()</code> — compute the metrics first</h3>
+<p>Optional, but it changes what you can do with the report’s output.
+The report derives several per-cell metrics while it renders —
+<code>log10GenesPerUMI</code>, <code>pct_counts_in_top_N</code>,
+<code>percent.blank</code>, <code>transcripts_per_volume</code>,
+<code>neighbor_distance</code> — and writes suggested cutoffs for all of
+them into the sidecar CSV. Until now it never wrote the <em>columns</em>
+back onto the object, so <code>ApplyQCFilters()</code> reached them and
+said <code>metric &#39;percent.blank&#39; not in metadata; skipping</code>.
+Running this first puts the columns in <code>meta.data</code>, and those
+cutoffs become ones you can actually apply.</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a>objs <span class="ot">&lt;-</span> <span class="fu">AddQCMetrics</span>(objs)                        <span class="co"># autodetects</span></span>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>objs <span class="ot">&lt;-</span> <span class="fu">AddQCMetrics</span>(objs, <span class="at">platform =</span> <span class="st">&quot;snRNA&quot;</span>)    <span class="co"># or say what it is</span></span></code></pre></div>
+<p>Detection reads the data, not the assay name: an assay called
+<code>&quot;RNA&quot;</code> on a Xenium object is still recognised as a segmented
+spatial panel, because blank probes are found by a regex over feature
+names and the geometry from the coordinates. <code>platform</code> is
+for what detection genuinely can’t settle:</p>
+<ul>
+<li><strong>Nuclei vs whole cells.</strong> Nothing in the data
+distinguishes them, and it changes how you read <code>percent.mt</code>
+— a nuclei prep should be near zero, so a high value means cytoplasmic
+carryover, not dying cells.</li>
+<li><strong>A panel whose control probes were already stripped</strong>,
+which then looks like a very small whole-transcriptome experiment.</li>
+<li><strong>Grid vs segmented geometry</strong> when no volume column
+survived.</li>
+</ul>
+<p>It also picks the mitochondrial pattern that matches your features.
+The loaders default to <code>&quot;^mt-&quot;</code> — lowercase, mouse — and
+<code>PercentageFeatureSet()</code> is case-sensitive, so <strong>human
+data run through that default gets <code>percent.mt</code> of exactly
+zero for every cell, silently.</strong> <code>AddQCMetrics()</code>
+detects the naming, says which pattern it used, and skips the metric
+entirely (rather than writing zeros) when there are no mitochondrial
+genes to measure. Re-running is safe: existing columns are left alone
+unless <code>overwrite = TRUE</code>.</p>
+</div>
 <div id="generateqcreport-the-real-report" class="section level3">
-<h3>2.2 <code>GenerateQCReport()</code> — the real report</h3>
+<h3>2.3 <code>GenerateQCReport()</code> — the real report</h3>
 <p>Renders a standalone HTML report and, crucially, writes a
 <strong>sidecar CSV</strong> of suggested per-sample, per-metric cutoffs
 next to it (<code>&lt;report&gt;_cutoffs.csv</code>). That CSV is the
 input to <code>ApplyQCFilters()</code>.</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(objs,</span>
-<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>                 <span class="at">output_file =</span> <span class="st">&quot;qc/qc_report.html&quot;</span>,</span>
-<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>                 <span class="at">title       =</span> <span class="st">&quot;Experiment 1 QC&quot;</span>,</span>
-<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>                 <span class="at">sample_col  =</span> <span class="st">&quot;orig.ident&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(objs,</span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a>                 <span class="at">output_file =</span> <span class="st">&quot;qc/qc_report.html&quot;</span>,</span>
+<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a>                 <span class="at">title       =</span> <span class="st">&quot;Experiment 1 QC&quot;</span>,</span>
+<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a>                 <span class="at">sample_col  =</span> <span class="st">&quot;orig.ident&quot;</span>)</span></code></pre></div>
 <p>Arguments worth knowing:</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(</span>
-<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a>  objs,</span>
-<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a>  <span class="at">output_file      =</span> <span class="st">&quot;qc/qc_report.html&quot;</span>,</span>
-<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a>  <span class="at">metadata_cols    =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_RNA&quot;</span>, <span class="st">&quot;nCount_RNA&quot;</span>,</span>
-<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a>                       <span class="st">&quot;percent.mt&quot;</span>, <span class="st">&quot;percent.rb&quot;</span>, <span class="st">&quot;percent.hb&quot;</span>),</span>
-<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a>  <span class="at">mad_multiplier   =</span> <span class="dv">3</span>,      <span class="co"># width of the suggested interval, in MADs</span></span>
-<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a>  <span class="at">log_skewed       =</span> <span class="cn">TRUE</span>,   <span class="co"># log-scale metrics whose skew exceeds...</span></span>
-<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a>  <span class="at">log_threshold    =</span> <span class="dv">10</span>,     <span class="co"># ...this</span></span>
-<span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a>  <span class="at">complexity_score =</span> <span class="cn">TRUE</span>,   <span class="co"># genes-per-UMI, catches low-complexity barcodes</span></span>
-<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a>  <span class="at">doublet_col      =</span> <span class="st">&quot;doublet_finder&quot;</span></span>
-<span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>  objs,</span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a>  <span class="at">output_file      =</span> <span class="st">&quot;qc/qc_report.html&quot;</span>,</span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>  <span class="at">metadata_cols    =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_RNA&quot;</span>, <span class="st">&quot;nCount_RNA&quot;</span>,</span>
+<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>                       <span class="st">&quot;percent.mt&quot;</span>, <span class="st">&quot;percent.rb&quot;</span>, <span class="st">&quot;percent.hb&quot;</span>),</span>
+<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a>  <span class="at">mad_multiplier   =</span> <span class="dv">3</span>,      <span class="co"># width of the suggested interval, in MADs</span></span>
+<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a>  <span class="at">log_skewed       =</span> <span class="cn">TRUE</span>,   <span class="co"># log-scale metrics whose skew exceeds...</span></span>
+<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a>  <span class="at">log_threshold    =</span> <span class="dv">10</span>,     <span class="co"># ...this</span></span>
+<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a>  <span class="at">complexity_score =</span> <span class="cn">TRUE</span>,   <span class="co"># genes-per-UMI, catches low-complexity barcodes</span></span>
+<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a>  <span class="at">doublet_col      =</span> <span class="st">&quot;doublet_finder&quot;</span></span>
+<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a>)</span></code></pre></div>
 <p><code>mad_multiplier</code> is the main dial. Cutoffs are median ±
 <em>k</em>·MAD per sample per metric, so lowering it filters harder. MAD
 is used rather than SD because the outliers you are trying to exclude
 would otherwise inflate the very statistic defining the threshold.</p>
+<p><strong>Start at the Triage section, not the violins.</strong> With
+more than a handful of samples, scrolling violins is not a review.
+Triage lists only the samples whose own median sits far from the
+cohort’s — more than <code>mad_multiplier</code> MADs of the
+<em>across-sample</em> spread, and at least 5% off the cohort median —
+so it is the short list to go and look at. An empty list is the good
+outcome, and a listed sample is a question rather than a verdict: a real
+biological difference between groups lands there too. It needs at least
+four samples to have a cohort to compare against.</p>
+<p>The report also derives several per-cell metrics you didn’t ask for,
+which appear in the violins, densities and cutoff table alongside the
+ones you did:</p>
+<ul>
+<li><code>log10GenesPerUMI</code> — genes per UMI, the classic
+low-complexity signature.</li>
+<li><code>pct_counts_in_top_N</code> — share of a cell’s counts in its
+own top N genes (N follows <code>top_n_genes</code>). Catches what the
+complexity score misses: that score is a ratio of totals and stays
+respectable for a cell with many genes detected at one count each.</li>
+<li><code>percent.blank</code>, <code>transcripts_per_volume</code>,
+<code>neighbor_distance</code> — spatial only, see §12.</li>
+</ul>
+<p>None of these need an argument; they appear when the data supports
+them.</p>
 </div>
 </div>
 <div id="choosing-cutoffs" class="section level2">
 <h2>3. Choosing cutoffs</h2>
 <p>Open the HTML, then open the CSV. It has one row per (sample,
 metric):</p>
-<pre><code>sample,metric,suggest_lo,suggest_hi,median,mad,pct_pass
-Alt1,nFeature_RNA,214,3180,641,489,0.94
-Alt1,percent.mt,0,8.7,1.2,2.1,0.96
+<pre><code>sample,metric,suggest_lo,suggest_hi,median,mad,usable,pct_pass
+Alt1,nFeature_RNA,214,3180,641,489,TRUE,0.94
+Alt1,percent.mt,0,8.7,1.2,2.1,TRUE,0.96
 ...</code></pre>
 <p>Edit <code>suggest_lo</code> / <code>suggest_hi</code> freely — extra
-columns are ignored by the filter and passed through. Some
-judgement:</p>
+columns are ignored by the filter and passed through.</p>
+<p><strong>Read <code>pct_pass</code> as a per-metric number, not a cell
+count.</strong> It is the share surviving <em>that one metric</em>, and
+nobody filters one metric at a time: two metrics each keeping 95% of
+cells keep somewhere between 90% and 95% jointly, depending on how far
+their tails overlap. The “Cells surviving all cutoffs” subsection in the
+report gives the real number — the one <code>ApplyQCFilters()</code>
+will produce — and “Which metric is doing the cutting” says where it
+went. In that second table, <code>n_only_this</code> is the column that
+decides anything: a metric failing many cells but almost none <em>on its
+own</em> is overlapping with another metric, so relaxing it would get
+nearly nothing back. A metric with a large <code>n_only_this</code> is
+the one actually setting your cell count, and is where to spend your
+judgement.</p>
+<p>Some judgement:</p>
 <ul>
 <li><strong><code>percent.mt</code> deserves a hard ceiling, not a MAD
 interval.</strong> If a sample is uniformly high-mitochondrial, its
@@ -515,41 +593,49 @@ metric is constant across a sample its suggested quantiles coincide, and
 <code>suggest_lo == suggest_hi</code> would keep only cells matching
 that exact value. <code>ApplyQCFilters()</code> detects that (and
 missing or inverted bounds) and skips <em>that metric for that
-sample</em>, leaving the others in force. Watch for the message — it
-usually means the metric is uninformative for that sample.</li>
+sample</em>, leaving the others in force. The report marks these with
+<code>usable = FALSE</code> so you can see them before you run the
+filter rather than from a message afterwards. It usually means the
+metric is uninformative for that sample.</li>
+<li><strong>A one-sided row is not degenerate.</strong> With
+<code>atac_aware_cutoffs = TRUE</code>, <code>TSS.enrichment</code> and
+<code>pct_reads_in_peaks</code> come back with
+<code>suggest_hi = Inf</code>, and <code>nucleosome_signal</code> /
+<code>blacklist_ratio</code> with <code>suggest_lo = 0</code>. Those
+still filter, on the bound that remains.</li>
 </ul>
 </div>
 <div id="applyqcfilters-applying-them" class="section level2">
 <h2>4. <code>ApplyQCFilters()</code> — applying them</h2>
-<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>objs_filt <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(objs, <span class="at">cutoffs =</span> <span class="st">&quot;qc/qc_report_cutoffs.csv&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a>objs_filt <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(objs, <span class="at">cutoffs =</span> <span class="st">&quot;qc/qc_report_cutoffs.csv&quot;</span>)</span></code></pre></div>
 <p>Point it at the <code>.html</code> and it finds the sidecar CSV
 itself. Pass a data frame instead if you built cutoffs
 programmatically.</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a>res <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(</span>
-<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>  objs,</span>
-<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>  <span class="at">cutoffs         =</span> <span class="st">&quot;qc/qc_report.html&quot;</span>,   <span class="co"># sidecar resolved automatically</span></span>
-<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a>  <span class="at">metrics         =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_RNA&quot;</span>, <span class="st">&quot;percent.mt&quot;</span>),  <span class="co"># subset of the table</span></span>
-<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a>  <span class="at">override        =</span> <span class="fu">list</span>(<span class="at">percent.mt =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">5</span>)),       <span class="co"># beats the table</span></span>
-<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a>  <span class="at">filter_doublets =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a>  <span class="at">return_report   =</span> <span class="cn">TRUE</span></span>
-<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a>)</span>
-<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a></span>
-<span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a>res<span class="sc">$</span>obj        <span class="co"># filtered objects</span></span>
-<span id="cb7-11"><a href="#cb7-11" tabindex="-1"></a>res<span class="sc">$</span>report     <span class="co"># per-sample, per-metric retention</span></span>
-<span id="cb7-12"><a href="#cb7-12" tabindex="-1"></a>res<span class="sc">$</span>cutoffs    <span class="co"># what was actually applied</span></span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a>res <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(</span>
+<span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a>  objs,</span>
+<span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a>  <span class="at">cutoffs         =</span> <span class="st">&quot;qc/qc_report.html&quot;</span>,   <span class="co"># sidecar resolved automatically</span></span>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a>  <span class="at">metrics         =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_RNA&quot;</span>, <span class="st">&quot;percent.mt&quot;</span>),  <span class="co"># subset of the table</span></span>
+<span id="cb8-5"><a href="#cb8-5" tabindex="-1"></a>  <span class="at">override        =</span> <span class="fu">list</span>(<span class="at">percent.mt =</span> <span class="fu">c</span>(<span class="dv">0</span>, <span class="dv">5</span>)),       <span class="co"># beats the table</span></span>
+<span id="cb8-6"><a href="#cb8-6" tabindex="-1"></a>  <span class="at">filter_doublets =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb8-7"><a href="#cb8-7" tabindex="-1"></a>  <span class="at">return_report   =</span> <span class="cn">TRUE</span></span>
+<span id="cb8-8"><a href="#cb8-8" tabindex="-1"></a>)</span>
+<span id="cb8-9"><a href="#cb8-9" tabindex="-1"></a></span>
+<span id="cb8-10"><a href="#cb8-10" tabindex="-1"></a>res<span class="sc">$</span>obj        <span class="co"># filtered objects</span></span>
+<span id="cb8-11"><a href="#cb8-11" tabindex="-1"></a>res<span class="sc">$</span>report     <span class="co"># per-sample, per-metric retention</span></span>
+<span id="cb8-12"><a href="#cb8-12" tabindex="-1"></a>res<span class="sc">$</span>cutoffs    <span class="co"># what was actually applied</span></span></code></pre></div>
 <p><code>return_report = TRUE</code> is worth making a habit.
 <code>res$report</code> gives <code>n_before</code> /
 <code>n_after</code> / <code>pct_kept</code> per metric, which is how
 you notice that one metric is doing all the filtering.</p>
 <p>A single object with multiple samples in one column works too:</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a><span class="fu">ApplyQCFilters</span>(merged, <span class="at">cutoffs =</span> cut_df, <span class="at">sample_col =</span> <span class="st">&quot;sample&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="fu">ApplyQCFilters</span>(merged, <span class="at">cutoffs =</span> cut_df, <span class="at">sample_col =</span> <span class="st">&quot;sample&quot;</span>)</span></code></pre></div>
 </div>
 <div id="qccompareplots-did-the-filter-do-what-you-meant" class="section level2">
 <h2>5. <code>QCComparePlots()</code> — did the filter do what you
 meant?</h2>
 <p>Pre/post violins per sample with retention annotated.</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">QCComparePlots</span>(objs, objs_filt)</span>
-<span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">QCComparePlots</span>(objs, objs_filt, <span class="at">metrics =</span> <span class="fu">c</span>(<span class="st">&quot;nCount_RNA&quot;</span>, <span class="st">&quot;percent.mt&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">QCComparePlots</span>(objs, objs_filt)</span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>p <span class="ot">&lt;-</span> <span class="fu">QCComparePlots</span>(objs, objs_filt, <span class="at">metrics =</span> <span class="fu">c</span>(<span class="st">&quot;nCount_RNA&quot;</span>, <span class="st">&quot;percent.mt&quot;</span>))</span></code></pre></div>
 <p>Read it for <strong>shape</strong>, not just counts. A filter that
 removed a tail is doing its job; one that shifted the whole distribution
 removed a cell population.</p>
@@ -570,12 +656,12 @@ each other on a panel with many samples.</li>
 (<code>&quot;Singlet&quot;</code>/<code>&quot;Doublet&quot;</code>) and
 <code>doublet_pANN</code> (the raw score), and strips its own
 intermediates on the way out.</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">calldoublet</span>(obj, <span class="at">samplenameIndex =</span> <span class="dv">1</span>)</span>
-<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a></span>
-<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a><span class="co"># usually run through the loader instead</span></span>
-<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>objs <span class="ot">&lt;-</span> <span class="fu">CreateRNAObjects</span>(data_dirs,</span>
-<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a>                         <span class="at">run_doublet_finder =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a>                         <span class="at">doublet_rate       =</span> <span class="fl">0.075</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb11"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">calldoublet</span>(obj, <span class="at">samplenameIndex =</span> <span class="dv">1</span>)</span>
+<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a></span>
+<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a><span class="co"># usually run through the loader instead</span></span>
+<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a>objs <span class="ot">&lt;-</span> <span class="fu">CreateRNAObjects</span>(data_dirs,</span>
+<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a>                         <span class="at">run_doublet_finder =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb11-6"><a href="#cb11-6" tabindex="-1"></a>                         <span class="at">doublet_rate       =</span> <span class="fl">0.075</span>)</span></code></pre></div>
 <p><strong><code>doublet_rate</code> is the argument that
 matters.</strong> It is the assumed doublet <em>formation</em> rate —
 the fraction of barcodes expected to be multiplets given how many cells
@@ -585,16 +671,16 @@ neighborhood size chosen from the data and carries no information about
 doublet abundance.</p>
 <p>Scale it to your recovery rather than accepting the default. For 10X
 Chromium the rate runs at roughly 0.8% per 1,000 cells recovered:</p>
-<div class="sourceCode" id="cb11"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a><span class="co"># ~4,000 cells recovered -&gt; ~3%</span></span>
-<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a>objs <span class="ot">&lt;-</span> <span class="fu">CreateRNAObjects</span>(data_dirs, <span class="at">doublet_rate =</span> <span class="fl">0.03</span>)</span>
-<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a></span>
-<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a><span class="co"># per-sample rates, if recovery varies a lot</span></span>
-<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a>objs <span class="ot">&lt;-</span> <span class="fu">Map</span>(<span class="cf">function</span>(o, r) <span class="fu">calldoublet</span>(o, <span class="at">doublet_rate =</span> r),</span>
-<span id="cb11-6"><a href="#cb11-6" tabindex="-1"></a>            objs, <span class="fu">c</span>(<span class="at">Alt1 =</span> <span class="fl">0.035</span>, <span class="at">Alt2 =</span> <span class="fl">0.05</span>, <span class="at">PBS1 =</span> <span class="fl">0.04</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="co"># ~4,000 cells recovered -&gt; ~3%</span></span>
+<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a>objs <span class="ot">&lt;-</span> <span class="fu">CreateRNAObjects</span>(data_dirs, <span class="at">doublet_rate =</span> <span class="fl">0.03</span>)</span>
+<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a></span>
+<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a><span class="co"># per-sample rates, if recovery varies a lot</span></span>
+<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a>objs <span class="ot">&lt;-</span> <span class="fu">Map</span>(<span class="cf">function</span>(o, r) <span class="fu">calldoublet</span>(o, <span class="at">doublet_rate =</span> r),</span>
+<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a>            objs, <span class="fu">c</span>(<span class="at">Alt1 =</span> <span class="fl">0.035</span>, <span class="at">Alt2 =</span> <span class="fl">0.05</span>, <span class="at">PBS1 =</span> <span class="fl">0.04</span>))</span></code></pre></div>
 <p>Speed knobs, since the pK sweep dominates the runtime:</p>
-<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="fu">calldoublet</span>(obj,</span>
-<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a>            <span class="at">pk_sweep_max_cells =</span> <span class="dv">4000</span>,  <span class="co"># estimate pK on a subsample</span></span>
-<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a>            <span class="at">sweep_cores        =</span> <span class="dv">1</span>)     <span class="co"># paramSweep&#39;s own parallelism</span></span></code></pre></div>
+<div class="sourceCode" id="cb13"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a><span class="fu">calldoublet</span>(obj,</span>
+<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a>            <span class="at">pk_sweep_max_cells =</span> <span class="dv">4000</span>,  <span class="co"># estimate pK on a subsample</span></span>
+<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a>            <span class="at">sweep_cores        =</span> <span class="dv">1</span>)     <span class="co"># paramSweep&#39;s own parallelism</span></span></code></pre></div>
 <p>Raising <code>sweep_cores</code> above 1 while
 <code>CreateRNAObjects(workers = n)</code> is also parallelizing
 oversubscribes the CPU; the loader errors up front if
@@ -607,18 +693,18 @@ labels survive for review.</p>
 <h2>7. Batch effects — <code>BatchEffectQC()</code></h2>
 <p>Quantifies how mixed your batches are in a reduction, so “did
 integration work” stops being a matter of squinting at a UMAP.</p>
-<div class="sourceCode" id="cb13"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a>pre  <span class="ot">&lt;-</span> <span class="fu">BatchEffectQC</span>(merged, <span class="at">reduction =</span> <span class="st">&quot;pca&quot;</span>,     <span class="at">batch_col =</span> <span class="st">&quot;sample&quot;</span>)</span>
-<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a>post <span class="ot">&lt;-</span> <span class="fu">BatchEffectQC</span>(merged, <span class="at">reduction =</span> <span class="st">&quot;harmony&quot;</span>, <span class="at">batch_col =</span> <span class="st">&quot;sample&quot;</span>)</span>
-<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a></span>
-<span id="cb13-4"><a href="#cb13-4" tabindex="-1"></a>pre<span class="sc">$</span>summary</span>
-<span id="cb13-5"><a href="#cb13-5" tabindex="-1"></a>post<span class="sc">$</span>summary</span></code></pre></div>
+<div class="sourceCode" id="cb14"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a>pre  <span class="ot">&lt;-</span> <span class="fu">BatchEffectQC</span>(merged, <span class="at">reduction =</span> <span class="st">&quot;pca&quot;</span>,     <span class="at">batch_col =</span> <span class="st">&quot;sample&quot;</span>)</span>
+<span id="cb14-2"><a href="#cb14-2" tabindex="-1"></a>post <span class="ot">&lt;-</span> <span class="fu">BatchEffectQC</span>(merged, <span class="at">reduction =</span> <span class="st">&quot;harmony&quot;</span>, <span class="at">batch_col =</span> <span class="st">&quot;sample&quot;</span>)</span>
+<span id="cb14-3"><a href="#cb14-3" tabindex="-1"></a></span>
+<span id="cb14-4"><a href="#cb14-4" tabindex="-1"></a>pre<span class="sc">$</span>summary</span>
+<span id="cb14-5"><a href="#cb14-5" tabindex="-1"></a>post<span class="sc">$</span>summary</span></code></pre></div>
 <p>Run it <strong>before and after</strong> integration. The absolute
 number means little; the change means everything. With
 <code>celltype_col</code> set you also get <code>per_cluster</code>,
 which is where over-integration shows up — a cluster that mixed
 <em>too</em> well may have had a real biological difference erased.</p>
-<div class="sourceCode" id="cb14"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a><span class="fu">BatchEffectQC</span>(merged, <span class="at">reduction =</span> <span class="st">&quot;harmony&quot;</span>,</span>
-<span id="cb14-2"><a href="#cb14-2" tabindex="-1"></a>              <span class="at">batch_col =</span> <span class="st">&quot;sample&quot;</span>, <span class="at">celltype_col =</span> <span class="st">&quot;celltype&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a><span class="fu">BatchEffectQC</span>(merged, <span class="at">reduction =</span> <span class="st">&quot;harmony&quot;</span>,</span>
+<span id="cb15-2"><a href="#cb15-2" tabindex="-1"></a>              <span class="at">batch_col =</span> <span class="st">&quot;sample&quot;</span>, <span class="at">celltype_col =</span> <span class="st">&quot;celltype&quot;</span>)</span></code></pre></div>
 </div>
 <div id="cell-cycle-assign_cell_cycle_phase" class="section level2">
 <h2>8. Cell cycle — <code>assign_cell_cycle_phase()</code></h2>
@@ -626,8 +712,8 @@ which is where over-integration shows up — a cluster that mixed
 mouse with no species argument — gene symbols are matched to the
 object’s features case-insensitively, and the defaults come from
 <code>Seurat::cc.genes.updated.2019</code>.</p>
-<div class="sourceCode" id="cb15"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">assign_cell_cycle_phase</span>(obj)</span>
-<span id="cb15-2"><a href="#cb15-2" tabindex="-1"></a><span class="fu">table</span>(obj<span class="sc">$</span>Phase)</span></code></pre></div>
+<div class="sourceCode" id="cb16"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">assign_cell_cycle_phase</span>(obj)</span>
+<span id="cb16-2"><a href="#cb16-2" tabindex="-1"></a><span class="fu">table</span>(obj<span class="sc">$</span>Phase)</span></code></pre></div>
 <p><strong>Read <code>threshold_quantile</code> carefully.</strong> A
 cell is G1 when <em>both</em> scores are at or below their quantile
 cutoffs, so the default <code>0.5</code> calls roughly 60% of cells
@@ -635,32 +721,32 @@ cutoffs, so the default <code>0.5</code> calls roughly 60% of cells
 within-dataset rank, not an absolute call.</p>
 <p>Calibrate it against canonical markers rather than trusting the
 default:</p>
-<div class="sourceCode" id="cb16"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" tabindex="-1"></a>mk  <span class="ot">&lt;-</span> <span class="fu">intersect</span>(<span class="fu">c</span>(<span class="st">&quot;Mki67&quot;</span>, <span class="st">&quot;Top2a&quot;</span>, <span class="st">&quot;Ccnb1&quot;</span>, <span class="st">&quot;Birc5&quot;</span>), <span class="fu">rownames</span>(obj))</span>
-<span id="cb16-2"><a href="#cb16-2" tabindex="-1"></a>det <span class="ot">&lt;-</span> Matrix<span class="sc">::</span><span class="fu">colSums</span>(<span class="fu">LayerData</span>(obj, <span class="at">layer =</span> <span class="st">&quot;counts&quot;</span>)[mk, , <span class="at">drop =</span> <span class="cn">FALSE</span>] <span class="sc">&gt;</span> <span class="dv">0</span>)</span>
-<span id="cb16-3"><a href="#cb16-3" tabindex="-1"></a></span>
-<span id="cb16-4"><a href="#cb16-4" tabindex="-1"></a><span class="cf">for</span> (q <span class="cf">in</span> <span class="fu">c</span>(<span class="fl">0.5</span>, <span class="fl">0.75</span>, <span class="fl">0.9</span>, <span class="fl">0.95</span>)) {</span>
-<span id="cb16-5"><a href="#cb16-5" tabindex="-1"></a>  p <span class="ot">&lt;-</span> <span class="fu">assign_cell_cycle_phase</span>(obj, <span class="at">threshold_quantile =</span> q)<span class="sc">$</span>Phase</span>
-<span id="cb16-6"><a href="#cb16-6" tabindex="-1"></a>  <span class="fu">cat</span>(<span class="fu">sprintf</span>(<span class="st">&quot;q=%.2f  cycling=%5.1f%%  marker+ among cycling=%5.1f%%</span><span class="sc">\n</span><span class="st">&quot;</span>,</span>
-<span id="cb16-7"><a href="#cb16-7" tabindex="-1"></a>              q, <span class="dv">100</span> <span class="sc">*</span> <span class="fu">mean</span>(p <span class="sc">!=</span> <span class="st">&quot;G1&quot;</span>), <span class="dv">100</span> <span class="sc">*</span> <span class="fu">mean</span>(det[p <span class="sc">!=</span> <span class="st">&quot;G1&quot;</span>] <span class="sc">&gt;</span> <span class="dv">0</span>)))</span>
-<span id="cb16-8"><a href="#cb16-8" tabindex="-1"></a>}</span></code></pre></div>
+<div class="sourceCode" id="cb17"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" tabindex="-1"></a>mk  <span class="ot">&lt;-</span> <span class="fu">intersect</span>(<span class="fu">c</span>(<span class="st">&quot;Mki67&quot;</span>, <span class="st">&quot;Top2a&quot;</span>, <span class="st">&quot;Ccnb1&quot;</span>, <span class="st">&quot;Birc5&quot;</span>), <span class="fu">rownames</span>(obj))</span>
+<span id="cb17-2"><a href="#cb17-2" tabindex="-1"></a>det <span class="ot">&lt;-</span> Matrix<span class="sc">::</span><span class="fu">colSums</span>(<span class="fu">LayerData</span>(obj, <span class="at">layer =</span> <span class="st">&quot;counts&quot;</span>)[mk, , <span class="at">drop =</span> <span class="cn">FALSE</span>] <span class="sc">&gt;</span> <span class="dv">0</span>)</span>
+<span id="cb17-3"><a href="#cb17-3" tabindex="-1"></a></span>
+<span id="cb17-4"><a href="#cb17-4" tabindex="-1"></a><span class="cf">for</span> (q <span class="cf">in</span> <span class="fu">c</span>(<span class="fl">0.5</span>, <span class="fl">0.75</span>, <span class="fl">0.9</span>, <span class="fl">0.95</span>)) {</span>
+<span id="cb17-5"><a href="#cb17-5" tabindex="-1"></a>  p <span class="ot">&lt;-</span> <span class="fu">assign_cell_cycle_phase</span>(obj, <span class="at">threshold_quantile =</span> q)<span class="sc">$</span>Phase</span>
+<span id="cb17-6"><a href="#cb17-6" tabindex="-1"></a>  <span class="fu">cat</span>(<span class="fu">sprintf</span>(<span class="st">&quot;q=%.2f  cycling=%5.1f%%  marker+ among cycling=%5.1f%%</span><span class="sc">\n</span><span class="st">&quot;</span>,</span>
+<span id="cb17-7"><a href="#cb17-7" tabindex="-1"></a>              q, <span class="dv">100</span> <span class="sc">*</span> <span class="fu">mean</span>(p <span class="sc">!=</span> <span class="st">&quot;G1&quot;</span>), <span class="dv">100</span> <span class="sc">*</span> <span class="fu">mean</span>(det[p <span class="sc">!=</span> <span class="st">&quot;G1&quot;</span>] <span class="sc">&gt;</span> <span class="dv">0</span>)))</span>
+<span id="cb17-8"><a href="#cb17-8" tabindex="-1"></a>}</span></code></pre></div>
 <p>If precision barely improves as you tighten while recall collapses,
 the score is only weakly discriminative at your depth — in which case
 <strong>don’t discretize</strong>. Regress on the continuous scores
 instead of the <code>Phase</code> factor:</p>
-<div class="sourceCode" id="cb17"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">SCTransform</span>(obj, <span class="at">vars.to.regress =</span></span>
-<span id="cb17-2"><a href="#cb17-2" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">&quot;signature_1_S.Score_UCell&quot;</span>, <span class="st">&quot;signature_1_G2M.Score_UCell&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb18"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb18-1"><a href="#cb18-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">SCTransform</span>(obj, <span class="at">vars.to.regress =</span></span>
+<span id="cb18-2"><a href="#cb18-2" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">&quot;signature_1_S.Score_UCell&quot;</span>, <span class="st">&quot;signature_1_G2M.Score_UCell&quot;</span>))</span></code></pre></div>
 </div>
 <div id="structural-sanity-checks" class="section level2">
 <h2>9. Structural sanity checks</h2>
 <p>Cheap, and they catch problems that look like biology later.</p>
-<div class="sourceCode" id="cb18"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb18-1"><a href="#cb18-1" tabindex="-1"></a><span class="co"># Duplicate gene symbols across a list of objects</span></span>
-<span id="cb18-2"><a href="#cb18-2" tabindex="-1"></a><span class="fu">check_duplicate_genes</span>(objs)</span>
-<span id="cb18-3"><a href="#cb18-3" tabindex="-1"></a></span>
-<span id="cb18-4"><a href="#cb18-4" tabindex="-1"></a><span class="co"># Gene ID type (symbol vs Ensembl vs Entrez) -- catches a mismatched reference</span></span>
-<span id="cb18-5"><a href="#cb18-5" tabindex="-1"></a><span class="fu">check_gene_ids_across_objects</span>(objs)</span>
-<span id="cb18-6"><a href="#cb18-6" tabindex="-1"></a></span>
-<span id="cb18-7"><a href="#cb18-7" tabindex="-1"></a><span class="co"># Per-cluster summary: sizes, QC metrics, sample composition</span></span>
-<span id="cb18-8"><a href="#cb18-8" tabindex="-1"></a><span class="fu">CellSuiteSummary</span>(merged, <span class="at">cluster_col =</span> <span class="st">&quot;seurat_clusters&quot;</span>, <span class="at">sample_col =</span> <span class="st">&quot;sample&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb19"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" tabindex="-1"></a><span class="co"># Duplicate gene symbols across a list of objects</span></span>
+<span id="cb19-2"><a href="#cb19-2" tabindex="-1"></a><span class="fu">check_duplicate_genes</span>(objs)</span>
+<span id="cb19-3"><a href="#cb19-3" tabindex="-1"></a></span>
+<span id="cb19-4"><a href="#cb19-4" tabindex="-1"></a><span class="co"># Gene ID type (symbol vs Ensembl vs Entrez) -- catches a mismatched reference</span></span>
+<span id="cb19-5"><a href="#cb19-5" tabindex="-1"></a><span class="fu">check_gene_ids_across_objects</span>(objs)</span>
+<span id="cb19-6"><a href="#cb19-6" tabindex="-1"></a></span>
+<span id="cb19-7"><a href="#cb19-7" tabindex="-1"></a><span class="co"># Per-cluster summary: sizes, QC metrics, sample composition</span></span>
+<span id="cb19-8"><a href="#cb19-8" tabindex="-1"></a><span class="fu">CellSuiteSummary</span>(merged, <span class="at">cluster_col =</span> <span class="st">&quot;seurat_clusters&quot;</span>, <span class="at">sample_col =</span> <span class="st">&quot;sample&quot;</span>)</span></code></pre></div>
 <p><code>CellSuiteSummary()</code> is the fastest way to spot a cluster
 that is one sample’s worth of low-quality cells wearing a cluster
 label.</p>
@@ -690,12 +776,12 @@ spatially structured, or scattered like noise?</li>
 cell count, whether an actual image is attached or only coordinates. Run
 it first; most spatial confusion is really confusion about what
 <code>@images</code> contains.</p>
-<div class="sourceCode" id="cb19"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" tabindex="-1"></a>vis <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(data_dirs, <span class="at">file_type =</span> <span class="st">&quot;h5&quot;</span>)</span>
-<span id="cb19-2"><a href="#cb19-2" tabindex="-1"></a><span class="fu">SpatialObjectInfo</span>(vis)</span></code></pre></div>
+<div class="sourceCode" id="cb20"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" tabindex="-1"></a>vis <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(data_dirs, <span class="at">file_type =</span> <span class="st">&quot;h5&quot;</span>)</span>
+<span id="cb20-2"><a href="#cb20-2" tabindex="-1"></a><span class="fu">SpatialObjectInfo</span>(vis)</span></code></pre></div>
 <p>Coordinates for every image in one data frame, optionally joined to
 metadata:</p>
-<div class="sourceCode" id="cb20"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" tabindex="-1"></a>coords <span class="ot">&lt;-</span> <span class="fu">get_all_coords</span>(obj, <span class="at">meta_cols =</span> <span class="fu">c</span>(<span class="st">&quot;seurat_clusters&quot;</span>, <span class="st">&quot;nCount_Spatial&quot;</span>))</span>
-<span id="cb20-2"><a href="#cb20-2" tabindex="-1"></a><span class="fu">head</span>(coords)</span></code></pre></div>
+<div class="sourceCode" id="cb21"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb21-1"><a href="#cb21-1" tabindex="-1"></a>coords <span class="ot">&lt;-</span> <span class="fu">get_all_coords</span>(obj, <span class="at">meta_cols =</span> <span class="fu">c</span>(<span class="st">&quot;seurat_clusters&quot;</span>, <span class="st">&quot;nCount_Spatial&quot;</span>))</span>
+<span id="cb21-2"><a href="#cb21-2" tabindex="-1"></a><span class="fu">head</span>(coords)</span></code></pre></div>
 <p>That data frame is the escape hatch — anything the plotting helpers
 don’t cover, you can do in <code>ggplot2</code> directly from it.</p>
 </div>
@@ -703,19 +789,78 @@ don’t cover, you can do in <code>ggplot2</code> directly from it.</p>
 <h2>12. Metric-based QC still applies</h2>
 <p>The same report/filter/compare loop works; only the metric names
 change.</p>
-<div class="sourceCode" id="cb21"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb21-1"><a href="#cb21-1" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(vis,</span>
-<span id="cb21-2"><a href="#cb21-2" tabindex="-1"></a>                 <span class="at">output_file      =</span> <span class="st">&quot;qc/visium_qc.html&quot;</span>,</span>
-<span id="cb21-3"><a href="#cb21-3" tabindex="-1"></a>                 <span class="at">metadata_cols    =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_Spatial&quot;</span>, <span class="st">&quot;nCount_Spatial&quot;</span>,</span>
-<span id="cb21-4"><a href="#cb21-4" tabindex="-1"></a>                                      <span class="st">&quot;percent.mt&quot;</span>),</span>
-<span id="cb21-5"><a href="#cb21-5" tabindex="-1"></a>                 <span class="at">spatial_max_cols =</span> <span class="dv">3</span>)</span>
-<span id="cb21-6"><a href="#cb21-6" tabindex="-1"></a></span>
-<span id="cb21-7"><a href="#cb21-7" tabindex="-1"></a>vis_filt <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(vis, <span class="at">cutoffs =</span> <span class="st">&quot;qc/visium_qc_cutoffs.csv&quot;</span>)</span>
-<span id="cb21-8"><a href="#cb21-8" tabindex="-1"></a><span class="fu">QCComparePlots</span>(vis, vis_filt,</span>
-<span id="cb21-9"><a href="#cb21-9" tabindex="-1"></a>               <span class="at">metrics =</span> <span class="fu">c</span>(<span class="st">&quot;nCount_Spatial&quot;</span>, <span class="st">&quot;nFeature_Spatial&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb22"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(vis,</span>
+<span id="cb22-2"><a href="#cb22-2" tabindex="-1"></a>                 <span class="at">output_file      =</span> <span class="st">&quot;qc/visium_qc.html&quot;</span>,</span>
+<span id="cb22-3"><a href="#cb22-3" tabindex="-1"></a>                 <span class="at">metadata_cols    =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_Spatial&quot;</span>, <span class="st">&quot;nCount_Spatial&quot;</span>,</span>
+<span id="cb22-4"><a href="#cb22-4" tabindex="-1"></a>                                      <span class="st">&quot;percent.mt&quot;</span>),</span>
+<span id="cb22-5"><a href="#cb22-5" tabindex="-1"></a>                 <span class="at">spatial_metrics  =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_Spatial&quot;</span>, <span class="st">&quot;nCount_Spatial&quot;</span>),</span>
+<span id="cb22-6"><a href="#cb22-6" tabindex="-1"></a>                 <span class="at">spatial_max_cols =</span> <span class="dv">3</span>)</span>
+<span id="cb22-7"><a href="#cb22-7" tabindex="-1"></a></span>
+<span id="cb22-8"><a href="#cb22-8" tabindex="-1"></a>vis_filt <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(vis, <span class="at">cutoffs =</span> <span class="st">&quot;qc/visium_qc_cutoffs.csv&quot;</span>)</span>
+<span id="cb22-9"><a href="#cb22-9" tabindex="-1"></a><span class="fu">QCComparePlots</span>(vis, vis_filt,</span>
+<span id="cb22-10"><a href="#cb22-10" tabindex="-1"></a>               <span class="at">metrics =</span> <span class="fu">c</span>(<span class="st">&quot;nCount_Spatial&quot;</span>, <span class="st">&quot;nFeature_Spatial&quot;</span>))</span></code></pre></div>
 <p><code>QCComparePlots()</code> already log-scales
 <code>nCount_Spatial</code> / <code>nFeature_Spatial</code> by default.
 <code>spatial_max_cols</code> controls the report’s spatial panel
 grid.</p>
+<p><code>spatial_metrics</code> chooses which metrics get a spatial map
+— one per metric, each under its own subheading, defaulting to the
+resolved <code>nFeature*</code> and <code>nCount*</code> columns. Each
+map is a full per-cell scatter over every FOV, so this is also the lever
+when a spatial report grows too large to email. Each map is followed by
+a <strong>binned</strong> version (median per tile): once a section
+holds tens of thousands of cells every point is sub-pixel, and the
+per-cell map hides exactly the stripe and block artifacts that follow
+the imaging fields. The report also gains a <strong>QC-failed
+cells</strong> section showing where the cells outside the suggested
+cutoffs sit — failures clustered at a section edge, a fold or one region
+mean the cutoffs are catching an artifact rather than bad cells.</p>
+<p>Below the binned maps, a <strong>tile uniformity</strong> table turns
+those same tile medians into numbers: spread as inter-quartile range
+over the median (so sections of different depth stay comparable) and the
+share of tiles below half the section’s own median. A dim quadrant or a
+dropped imaging field is then a figure you can sort on rather than
+something to spot by eye in a wash of sub-pixel points.</p>
+<p>Three per-cell metrics appear automatically on spatial data, and ride
+through the violins and cutoff table like any other:</p>
+<ul>
+<li><strong><code>percent.blank</code></strong> — share of a cell’s
+counts from negative-control probes (MERFISH <code>Blank-*</code>,
+Xenium <code>NegControlProbe_*</code>). Note that nothing in this
+package strips those probes, so if they’re still in the matrix they are
+also inflating <code>nCount</code> and riding through normalization and
+clustering. The report says so when it finds them.</li>
+<li><strong><code>transcripts_per_volume</code></strong> —
+<code>nCount</code> over segmented cell volume, which separates a
+genuinely small cell from a large badly imaged one. It does <em>not</em>
+catch segmentation merges: a cell merged with its neighbour has roughly
+double of both and the ratio looks normal. The nCount-vs-volume scatter
+is what shows those.</li>
+<li><strong><code>neighbor_distance</code></strong> — distance to each
+cell’s 6th-nearest neighbour, per image. Implausibly small spacing is
+over-segmentation (one nucleus split into several “cells”, which then
+share one nucleus’s transcripts); large spacing is a tear, a fold edge
+or detached tissue. Neither tail is visible in any count-based metric.
+The units are the coordinates’ own — microns on Xenium/MERSCOPE, pixels
+on Visium — so compare across samples rather than reading absolute
+values. Pass it to <code>spatial_metrics</code> to get a map of it.
+<strong>On Visium and Visium HD this metric has no usable
+cutoff</strong> — spots and bins sit on a fixed lattice, so every
+interior spot has the same neighbour distance by construction (on an 8µm
+HD grid, 99% of bins land on exactly <code>8 * sqrt(2)</code>), the MAD
+is zero, and <code>usable</code> is <code>FALSE</code>. The report
+detects the lattice from the coordinates and explains it in a note under
+QC distributions, so you don’t have to work out why the violin is flat.
+Use the edge and hole sections there instead; the metric is doing real
+work only on segmentation-based platforms.</li>
+</ul>
+<p>For panel-based platforms there is also a <strong>Negative-control
+probes</strong> section, which asks the question
+<code>percent.blank</code> can’t: not how much noise there is, but
+whether your panel is above it. Any gene whose mean counts per cell fall
+below the 95th percentile of the blank probes’ own is not
+distinguishable from a negative control in that section — and will still
+be normalized, scaled and clustered on unless you drop it.</p>
 <p>One judgement call specific to spatial: a low-count spot at the
 tissue edge is usually an artifact, while a low-count spot in the middle
 of dense tissue may be a genuinely small or quiescent cell type.
@@ -729,15 +874,15 @@ for the next section.</p>
 <p>Flags spots at the tissue border, where partial coverage depresses
 counts. Note it returns a <strong>data frame</strong>, not a modified
 object — join it back yourself.</p>
-<div class="sourceCode" id="cb22"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" tabindex="-1"></a>edges <span class="ot">&lt;-</span> <span class="fu">EdgeDetectionVisium</span>(<span class="at">seurat.obj =</span> vis[[<span class="dv">1</span>]],</span>
-<span id="cb22-2"><a href="#cb22-2" tabindex="-1"></a>                             <span class="at">search     =</span> <span class="st">&quot;radius&quot;</span>,</span>
-<span id="cb22-3"><a href="#cb22-3" tabindex="-1"></a>                             <span class="at">radius_factor =</span> <span class="fl">1.5</span>)</span>
-<span id="cb22-4"><a href="#cb22-4" tabindex="-1"></a><span class="fu">head</span>(edges)   <span class="co"># barcode, coordinates, Filter, Filter2, Filter3, Filter4</span></span></code></pre></div>
+<div class="sourceCode" id="cb23"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb23-1"><a href="#cb23-1" tabindex="-1"></a>edges <span class="ot">&lt;-</span> <span class="fu">EdgeDetectionVisium</span>(<span class="at">seurat.obj =</span> vis[[<span class="dv">1</span>]],</span>
+<span id="cb23-2"><a href="#cb23-2" tabindex="-1"></a>                             <span class="at">search     =</span> <span class="st">&quot;radius&quot;</span>,</span>
+<span id="cb23-3"><a href="#cb23-3" tabindex="-1"></a>                             <span class="at">radius_factor =</span> <span class="fl">1.5</span>)</span>
+<span id="cb23-4"><a href="#cb23-4" tabindex="-1"></a><span class="fu">head</span>(edges)   <span class="co"># barcode, coordinates, Filter, Filter2, Filter3, Filter4</span></span></code></pre></div>
 <p>The four <code>Filter*</code> columns are increasingly aggressive
 definitions of “edge” (<code>&quot;Keep&quot;</code> / <code>&quot;Filter&quot;</code>), so
 you can pick a stringency rather than accept one:</p>
-<div class="sourceCode" id="cb23"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb23-1"><a href="#cb23-1" tabindex="-1"></a>vis[[<span class="dv">1</span>]]<span class="sc">$</span>edge <span class="ot">&lt;-</span> edges<span class="sc">$</span>Filter2[<span class="fu">match</span>(<span class="fu">colnames</span>(vis[[<span class="dv">1</span>]]), edges<span class="sc">$</span>barcode)]</span>
-<span id="cb23-2"><a href="#cb23-2" tabindex="-1"></a>vis_core <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(vis[[<span class="dv">1</span>]], <span class="at">subset =</span> edge <span class="sc">==</span> <span class="st">&quot;Keep&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb24"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb24-1"><a href="#cb24-1" tabindex="-1"></a>vis[[<span class="dv">1</span>]]<span class="sc">$</span>edge <span class="ot">&lt;-</span> edges<span class="sc">$</span>Filter2[<span class="fu">match</span>(<span class="fu">colnames</span>(vis[[<span class="dv">1</span>]]), edges<span class="sc">$</span>barcode)]</span>
+<span id="cb24-2"><a href="#cb24-2" tabindex="-1"></a>vis_core <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(vis[[<span class="dv">1</span>]], <span class="at">subset =</span> edge <span class="sc">==</span> <span class="st">&quot;Keep&quot;</span>)</span></code></pre></div>
 <p>Neighbor search is either <code>&quot;radius&quot;</code> (spots within
 <code>radius_factor</code> × the inferred spot spacing) or a fixed
 <code>neighbors</code> count. Radius is the safer default on tissue with
@@ -750,11 +895,11 @@ variable spot density.</p>
 field</em> boundary rather than the tissue border. Returns the object
 with an integer <code>edge_layer</code> column: how many erosion passes
 in a cell sits.</p>
-<div class="sourceCode" id="cb24"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb24-1"><a href="#cb24-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_fov_edges</span>(obj, <span class="at">method =</span> <span class="st">&quot;bbox&quot;</span>, <span class="at">n_iterations =</span> <span class="dv">2</span>)</span>
-<span id="cb24-2"><a href="#cb24-2" tabindex="-1"></a><span class="fu">table</span>(obj<span class="sc">$</span>edge_layer)</span>
-<span id="cb24-3"><a href="#cb24-3" tabindex="-1"></a></span>
-<span id="cb24-4"><a href="#cb24-4" tabindex="-1"></a><span class="co"># drop the outermost layer only</span></span>
-<span id="cb24-5"><a href="#cb24-5" tabindex="-1"></a>obj_core <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">subset =</span> edge_layer <span class="sc">&gt;</span> <span class="dv">1</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb25"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb25-1"><a href="#cb25-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_fov_edges</span>(obj, <span class="at">method =</span> <span class="st">&quot;bbox&quot;</span>, <span class="at">n_iterations =</span> <span class="dv">2</span>)</span>
+<span id="cb25-2"><a href="#cb25-2" tabindex="-1"></a><span class="fu">table</span>(obj<span class="sc">$</span>edge_layer)</span>
+<span id="cb25-3"><a href="#cb25-3" tabindex="-1"></a></span>
+<span id="cb25-4"><a href="#cb25-4" tabindex="-1"></a><span class="co"># drop the outermost layer only</span></span>
+<span id="cb25-5"><a href="#cb25-5" tabindex="-1"></a>obj_core <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">subset =</span> edge_layer <span class="sc">&gt;</span> <span class="dv">1</span>)</span></code></pre></div>
 <p><code>method = &quot;bbox&quot;</code> peels from the FOV bounding box and
 suits rectangular FOVs. <code>&quot;angular&quot;</code> flags cells whose
 neighbors span less than <code>gap_threshold</code> radians — cells on
@@ -766,15 +911,23 @@ stitched.</p>
 <h3>13.3 Tissue holes — <code>detect_tissue_holes()</code></h3>
 <p>Finds interior voids — tears, folds, vessel lumens — which read as
 low-density regions rather than low-count cells.</p>
-<div class="sourceCode" id="cb25"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb25-1"><a href="#cb25-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_tissue_holes</span>(obj, <span class="at">min_hole_size =</span> <span class="dv">4</span>, <span class="at">sensitivity =</span> <span class="fl">0.75</span>)</span>
-<span id="cb25-2"><a href="#cb25-2" tabindex="-1"></a><span class="fu">table</span>(obj<span class="sc">$</span>hole_layer)</span></code></pre></div>
+<div class="sourceCode" id="cb26"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb26-1"><a href="#cb26-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_tissue_holes</span>(obj, <span class="at">min_hole_size =</span> <span class="dv">4</span>, <span class="at">sensitivity =</span> <span class="fl">0.75</span>)</span>
+<span id="cb26-2"><a href="#cb26-2" tabindex="-1"></a><span class="fu">table</span>(obj<span class="sc">$</span>hole_layer)</span></code></pre></div>
 <p>Raise <code>sensitivity</code> to flag more aggressively.
 <code>min_hole_size</code> guards against calling every small gap a
 hole. If a marker reliably marks the structure you <em>don’t</em> want
 called a hole (a lumen-lining gene, say), <code>exclude_gene</code>
 keeps it out:</p>
-<div class="sourceCode" id="cb26"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb26-1"><a href="#cb26-1" tabindex="-1"></a><span class="fu">detect_tissue_holes</span>(obj, <span class="at">exclude_gene =</span> <span class="st">&quot;Pecam1&quot;</span>,</span>
-<span id="cb26-2"><a href="#cb26-2" tabindex="-1"></a>                    <span class="at">exclude_gene_threshold =</span> <span class="dv">1</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb27"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb27-1"><a href="#cb27-1" tabindex="-1"></a><span class="co"># One marker is often too sparse to clear the cutoff on every vessel ring;</span></span>
+<span id="cb27-2"><a href="#cb27-2" tabindex="-1"></a><span class="co"># several are scored on their per-cell mean, which is more robust.</span></span>
+<span id="cb27-3"><a href="#cb27-3" tabindex="-1"></a><span class="fu">detect_tissue_holes</span>(obj, <span class="at">exclude_gene =</span> <span class="fu">c</span>(<span class="st">&quot;Pecam1&quot;</span>, <span class="st">&quot;Cdh5&quot;</span>),</span>
+<span id="cb27-4"><a href="#cb27-4" tabindex="-1"></a>                    <span class="at">exclude_gene_threshold =</span> <span class="dv">1</span>)</span></code></pre></div>
+<p>There is deliberately no default marker: the right gene is tissue-
+and species-specific, and a wrong one silently keeps real tears while
+dropping real anatomy. With <code>exclude_gene = NULL</code> every hole
+is treated as a tear, so on liver, kidney or anything else with vessel
+or duct lumens, set it — or those lumens cost you their border
+spots.</p>
 <p>Both detectors add a label rather than removing cells, deliberately —
 inspect the labels spatially before subsetting on them.</p>
 </div>
@@ -785,7 +938,7 @@ inspect the labels spatially before subsetting on them.</p>
 <p>Tests whether cells sharing a label sit near each other more than
 chance, by permutation. This is the closest thing to an objective check
 that a clustering or deconvolution result is spatially real.</p>
-<div class="sourceCode" id="cb27"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb27-1"><a href="#cb27-1" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(obj, <span class="at">group.by =</span> <span class="st">&quot;seurat_clusters&quot;</span>, <span class="at">k =</span> <span class="dv">6</span>, <span class="at">n_perm =</span> <span class="dv">100</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb28"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(obj, <span class="at">group.by =</span> <span class="st">&quot;seurat_clusters&quot;</span>, <span class="at">k =</span> <span class="dv">6</span>, <span class="at">n_perm =</span> <span class="dv">100</span>)</span></code></pre></div>
 <p>One row per image, with <code>observed</code> (mean same-label
 neighbor fraction), <code>null_mean</code>, <code>z</code>,
 <code>p</code>, <code>padj</code>.</p>
@@ -793,8 +946,8 @@ neighbor fraction), <code>null_mean</code>, <code>z</code>,
 <code>z</code> near zero says they’re scattered — which for a
 tissue-architecture cluster means the cluster is probably technical. Run
 it on a shuffled label as a negative control:</p>
-<div class="sourceCode" id="cb28"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" tabindex="-1"></a>obj<span class="sc">$</span>shuffled <span class="ot">&lt;-</span> <span class="fu">sample</span>(obj<span class="sc">$</span>seurat_clusters)</span>
-<span id="cb28-2"><a href="#cb28-2" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(obj, <span class="at">group.by =</span> <span class="st">&quot;shuffled&quot;</span>)   <span class="co"># z should be ~0</span></span></code></pre></div>
+<div class="sourceCode" id="cb29"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb29-1"><a href="#cb29-1" tabindex="-1"></a>obj<span class="sc">$</span>shuffled <span class="ot">&lt;-</span> <span class="fu">sample</span>(obj<span class="sc">$</span>seurat_clusters)</span>
+<span id="cb29-2"><a href="#cb29-2" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(obj, <span class="at">group.by =</span> <span class="st">&quot;shuffled&quot;</span>)   <span class="co"># z should be ~0</span></span></code></pre></div>
 <p><code>exclude</code> drops labels before scoring — useful for an
 “Unknown” or low-quality class that would otherwise dominate.</p>
 </div>
@@ -805,50 +958,50 @@ it on a shuffled label as a negative control:</p>
 <code>@images</code> inconsistent with the cells that remain;
 <code>SubsetSpatial()</code> subsets every image alongside the
 expression data and drops images left with no cells, with a message.</p>
-<div class="sourceCode" id="cb29"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb29-1"><a href="#cb29-1" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">subset =</span> celltype <span class="sc">==</span> <span class="st">&quot;Hepatocyte&quot;</span>)</span>
-<span id="cb29-2"><a href="#cb29-2" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">cells =</span> keep_barcodes)</span>
-<span id="cb29-3"><a href="#cb29-3" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">idents =</span> <span class="fu">c</span>(<span class="st">&quot;0&quot;</span>, <span class="st">&quot;3&quot;</span>))</span>
-<span id="cb29-4"><a href="#cb29-4" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">features =</span> keep_genes)   <span class="co"># images untouched</span></span></code></pre></div>
+<div class="sourceCode" id="cb30"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">subset =</span> celltype <span class="sc">==</span> <span class="st">&quot;Hepatocyte&quot;</span>)</span>
+<span id="cb30-2"><a href="#cb30-2" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">cells =</span> keep_barcodes)</span>
+<span id="cb30-3"><a href="#cb30-3" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">idents =</span> <span class="fu">c</span>(<span class="st">&quot;0&quot;</span>, <span class="st">&quot;3&quot;</span>))</span>
+<span id="cb30-4"><a href="#cb30-4" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">features =</span> keep_genes)   <span class="co"># images untouched</span></span></code></pre></div>
 <p>Two related helpers:</p>
-<div class="sourceCode" id="cb30"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a><span class="co"># Images named image, image.1, image.2... -&gt; meaningful names</span></span>
-<span id="cb30-2"><a href="#cb30-2" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">RenameSpatialImages</span>(obj, <span class="at">group_col =</span> <span class="st">&quot;sample&quot;</span>)</span>
-<span id="cb30-3"><a href="#cb30-3" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">RenameSpatialImages</span>(obj, <span class="at">new_names =</span> <span class="fu">c</span>(<span class="at">image =</span> <span class="st">&quot;slice_A&quot;</span>))</span>
-<span id="cb30-4"><a href="#cb30-4" tabindex="-1"></a></span>
-<span id="cb30-5"><a href="#cb30-5" tabindex="-1"></a><span class="co"># Shrink an object for sharing: drop images, or keep coordinates only</span></span>
-<span id="cb30-6"><a href="#cb30-6" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">DropSpatialImage</span>(obj, <span class="at">mode =</span> <span class="st">&quot;downgrade&quot;</span>)   <span class="co"># coords stay, pixels go</span></span>
-<span id="cb30-7"><a href="#cb30-7" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">DropSpatialImage</span>(obj, <span class="at">mode =</span> <span class="st">&quot;remove&quot;</span>)      <span class="co"># everything goes</span></span></code></pre></div>
+<div class="sourceCode" id="cb31"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb31-1"><a href="#cb31-1" tabindex="-1"></a><span class="co"># Images named image, image.1, image.2... -&gt; meaningful names</span></span>
+<span id="cb31-2"><a href="#cb31-2" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">RenameSpatialImages</span>(obj, <span class="at">group_col =</span> <span class="st">&quot;sample&quot;</span>)</span>
+<span id="cb31-3"><a href="#cb31-3" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">RenameSpatialImages</span>(obj, <span class="at">new_names =</span> <span class="fu">c</span>(<span class="at">image =</span> <span class="st">&quot;slice_A&quot;</span>))</span>
+<span id="cb31-4"><a href="#cb31-4" tabindex="-1"></a></span>
+<span id="cb31-5"><a href="#cb31-5" tabindex="-1"></a><span class="co"># Shrink an object for sharing: drop images, or keep coordinates only</span></span>
+<span id="cb31-6"><a href="#cb31-6" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">DropSpatialImage</span>(obj, <span class="at">mode =</span> <span class="st">&quot;downgrade&quot;</span>)   <span class="co"># coords stay, pixels go</span></span>
+<span id="cb31-7"><a href="#cb31-7" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">DropSpatialImage</span>(obj, <span class="at">mode =</span> <span class="st">&quot;remove&quot;</span>)      <span class="co"># everything goes</span></span></code></pre></div>
 <p><code>mode = &quot;downgrade&quot;</code> is usually what you want before
 <code>saveRDS()</code> — the hires image is often most of the file size,
 and coordinates are what analysis needs.</p>
 </div>
 <div id="a-spatial-qc-recipe" class="section level2">
 <h2>16. A spatial QC recipe</h2>
-<div class="sourceCode" id="cb31"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb31-1"><a href="#cb31-1" tabindex="-1"></a><span class="co"># 1. What am I holding?</span></span>
-<span id="cb31-2"><a href="#cb31-2" tabindex="-1"></a>vis <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(data_dirs, <span class="at">file_type =</span> <span class="st">&quot;h5&quot;</span>)</span>
-<span id="cb31-3"><a href="#cb31-3" tabindex="-1"></a><span class="fu">SpatialObjectInfo</span>(vis)</span>
-<span id="cb31-4"><a href="#cb31-4" tabindex="-1"></a><span class="fu">check_gene_ids_across_objects</span>(vis)</span>
-<span id="cb31-5"><a href="#cb31-5" tabindex="-1"></a></span>
-<span id="cb31-6"><a href="#cb31-6" tabindex="-1"></a><span class="co"># 2. Standard metric QC</span></span>
-<span id="cb31-7"><a href="#cb31-7" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(vis, <span class="at">output_file =</span> <span class="st">&quot;qc/visium_qc.html&quot;</span>,</span>
-<span id="cb31-8"><a href="#cb31-8" tabindex="-1"></a>                 <span class="at">metadata_cols =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_Spatial&quot;</span>, <span class="st">&quot;nCount_Spatial&quot;</span>,</span>
-<span id="cb31-9"><a href="#cb31-9" tabindex="-1"></a>                                   <span class="st">&quot;percent.mt&quot;</span>))</span>
-<span id="cb31-10"><a href="#cb31-10" tabindex="-1"></a><span class="co">#    -&gt; edit qc/visium_qc_cutoffs.csv here &lt;-</span></span>
-<span id="cb31-11"><a href="#cb31-11" tabindex="-1"></a>vis_f <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(vis, <span class="at">cutoffs =</span> <span class="st">&quot;qc/visium_qc_cutoffs.csv&quot;</span>,</span>
-<span id="cb31-12"><a href="#cb31-12" tabindex="-1"></a>                        <span class="at">return_report =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb31-13"><a href="#cb31-13" tabindex="-1"></a><span class="fu">QCComparePlots</span>(vis, vis_f<span class="sc">$</span>obj)</span>
-<span id="cb31-14"><a href="#cb31-14" tabindex="-1"></a></span>
-<span id="cb31-15"><a href="#cb31-15" tabindex="-1"></a><span class="co"># 3. Spatial artifacts -- label, look, then decide</span></span>
-<span id="cb31-16"><a href="#cb31-16" tabindex="-1"></a>edges <span class="ot">&lt;-</span> <span class="fu">EdgeDetectionVisium</span>(<span class="at">seurat.obj =</span> vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]])</span>
-<span id="cb31-17"><a href="#cb31-17" tabindex="-1"></a>vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]]<span class="sc">$</span>edge <span class="ot">&lt;-</span> edges<span class="sc">$</span>Filter2[<span class="fu">match</span>(<span class="fu">colnames</span>(vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]]),</span>
-<span id="cb31-18"><a href="#cb31-18" tabindex="-1"></a>                                           edges<span class="sc">$</span>barcode)]</span>
-<span id="cb31-19"><a href="#cb31-19" tabindex="-1"></a><span class="fu">SpatialDimPlotFixed</span>(vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]], <span class="at">group.by =</span> <span class="st">&quot;edge&quot;</span>)</span>
-<span id="cb31-20"><a href="#cb31-20" tabindex="-1"></a></span>
-<span id="cb31-21"><a href="#cb31-21" tabindex="-1"></a><span class="co"># 4. Cluster, then ask whether the clusters are spatially real</span></span>
-<span id="cb31-22"><a href="#cb31-22" tabindex="-1"></a>merged <span class="ot">&lt;-</span> <span class="fu">MergeSeurat</span>(vis_f<span class="sc">$</span>obj, <span class="at">spatial =</span> <span class="st">&quot;Visium&quot;</span>)</span>
-<span id="cb31-23"><a href="#cb31-23" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(merged, <span class="at">group.by =</span> <span class="st">&quot;seurat_clusters&quot;</span>)</span>
-<span id="cb31-24"><a href="#cb31-24" tabindex="-1"></a></span>
-<span id="cb31-25"><a href="#cb31-25" tabindex="-1"></a><span class="co"># 5. Shrink before saving</span></span>
-<span id="cb31-26"><a href="#cb31-26" tabindex="-1"></a><span class="fu">saveRDS</span>(<span class="fu">DropSpatialImage</span>(merged, <span class="at">mode =</span> <span class="st">&quot;downgrade&quot;</span>), <span class="st">&quot;visium_qc.rds&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb32"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb32-1"><a href="#cb32-1" tabindex="-1"></a><span class="co"># 1. What am I holding?</span></span>
+<span id="cb32-2"><a href="#cb32-2" tabindex="-1"></a>vis <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(data_dirs, <span class="at">file_type =</span> <span class="st">&quot;h5&quot;</span>)</span>
+<span id="cb32-3"><a href="#cb32-3" tabindex="-1"></a><span class="fu">SpatialObjectInfo</span>(vis)</span>
+<span id="cb32-4"><a href="#cb32-4" tabindex="-1"></a><span class="fu">check_gene_ids_across_objects</span>(vis)</span>
+<span id="cb32-5"><a href="#cb32-5" tabindex="-1"></a></span>
+<span id="cb32-6"><a href="#cb32-6" tabindex="-1"></a><span class="co"># 2. Standard metric QC</span></span>
+<span id="cb32-7"><a href="#cb32-7" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(vis, <span class="at">output_file =</span> <span class="st">&quot;qc/visium_qc.html&quot;</span>,</span>
+<span id="cb32-8"><a href="#cb32-8" tabindex="-1"></a>                 <span class="at">metadata_cols =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_Spatial&quot;</span>, <span class="st">&quot;nCount_Spatial&quot;</span>,</span>
+<span id="cb32-9"><a href="#cb32-9" tabindex="-1"></a>                                   <span class="st">&quot;percent.mt&quot;</span>))</span>
+<span id="cb32-10"><a href="#cb32-10" tabindex="-1"></a><span class="co">#    -&gt; edit qc/visium_qc_cutoffs.csv here &lt;-</span></span>
+<span id="cb32-11"><a href="#cb32-11" tabindex="-1"></a>vis_f <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(vis, <span class="at">cutoffs =</span> <span class="st">&quot;qc/visium_qc_cutoffs.csv&quot;</span>,</span>
+<span id="cb32-12"><a href="#cb32-12" tabindex="-1"></a>                        <span class="at">return_report =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb32-13"><a href="#cb32-13" tabindex="-1"></a><span class="fu">QCComparePlots</span>(vis, vis_f<span class="sc">$</span>obj)</span>
+<span id="cb32-14"><a href="#cb32-14" tabindex="-1"></a></span>
+<span id="cb32-15"><a href="#cb32-15" tabindex="-1"></a><span class="co"># 3. Spatial artifacts -- label, look, then decide</span></span>
+<span id="cb32-16"><a href="#cb32-16" tabindex="-1"></a>edges <span class="ot">&lt;-</span> <span class="fu">EdgeDetectionVisium</span>(<span class="at">seurat.obj =</span> vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]])</span>
+<span id="cb32-17"><a href="#cb32-17" tabindex="-1"></a>vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]]<span class="sc">$</span>edge <span class="ot">&lt;-</span> edges<span class="sc">$</span>Filter2[<span class="fu">match</span>(<span class="fu">colnames</span>(vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]]),</span>
+<span id="cb32-18"><a href="#cb32-18" tabindex="-1"></a>                                           edges<span class="sc">$</span>barcode)]</span>
+<span id="cb32-19"><a href="#cb32-19" tabindex="-1"></a><span class="fu">SpatialDimPlotFixed</span>(vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]], <span class="at">group.by =</span> <span class="st">&quot;edge&quot;</span>)</span>
+<span id="cb32-20"><a href="#cb32-20" tabindex="-1"></a></span>
+<span id="cb32-21"><a href="#cb32-21" tabindex="-1"></a><span class="co"># 4. Cluster, then ask whether the clusters are spatially real</span></span>
+<span id="cb32-22"><a href="#cb32-22" tabindex="-1"></a>merged <span class="ot">&lt;-</span> <span class="fu">MergeSeurat</span>(vis_f<span class="sc">$</span>obj, <span class="at">spatial =</span> <span class="st">&quot;Visium&quot;</span>)</span>
+<span id="cb32-23"><a href="#cb32-23" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(merged, <span class="at">group.by =</span> <span class="st">&quot;seurat_clusters&quot;</span>)</span>
+<span id="cb32-24"><a href="#cb32-24" tabindex="-1"></a></span>
+<span id="cb32-25"><a href="#cb32-25" tabindex="-1"></a><span class="co"># 5. Shrink before saving</span></span>
+<span id="cb32-26"><a href="#cb32-26" tabindex="-1"></a><span class="fu">saveRDS</span>(<span class="fu">DropSpatialImage</span>(merged, <span class="at">mode =</span> <span class="st">&quot;downgrade&quot;</span>), <span class="st">&quot;visium_qc.rds&quot;</span>)</span></code></pre></div>
 <hr />
 </div>
 <div id="see-also" class="section level2">

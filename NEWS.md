@@ -2,6 +2,42 @@
 
 ## New functions
 
+- `AddQCMetrics()` computes every QC metric `GenerateQCReport()` uses and
+  writes them onto the object, which closes a gap that made several of the
+  report's suggested cutoffs unusable. The report derived
+  `log10GenesPerUMI`, `pct_counts_in_top_N`, `percent.blank`,
+  `transcripts_per_volume` and `neighbor_distance` into its own working copy
+  and never wrote them back, so the sidecar CSV named columns that did not
+  exist in `meta.data` and `ApplyQCFilters()` skipped each one with
+  `metric '<name>' not in metadata; skipping`. Run this first and those
+  cutoffs apply; the metrics also become available to `PlotQCMetrics()`,
+  `QCComparePlots()`, clustering and anything else reading `meta.data`.
+
+  Detection keys off the data — the assay's class, whether images are
+  attached, the feature names, the column names — and not off what the assay
+  is called, so an assay named `"RNA"` on a Xenium object is still detected
+  as a segmented spatial panel. `platform` (`"auto"` by default, or one of
+  `"scRNA"`, `"snRNA"`, `"snATAC"`, `"multiome"`, `"visium"`, `"visium_hd"`,
+  `"xenium"`, `"merscope"`, `"cosmx"`, `"parse"`) is for the cases detection
+  genuinely cannot settle: nuclei versus whole cells, which nothing in the
+  data distinguishes and which changes how `percent.mt` reads; a panel whose
+  control probes were already stripped; and grid versus segmented geometry
+  when no volume column survived. It resolves two independent axes — what
+  the assay counts, and the geometry — because a single "modality" cannot
+  express either a spatial RNA experiment or a multiome. A platform name
+  never overrules what the data demonstrably is: gene- versus peak-indexed
+  is read off the assay's class.
+
+  It is also species-aware, which fixes a quiet footgun. The
+  `Create*Objects()` loaders all default to `mt_pattern = "^mt-"`, and
+  `PercentageFeatureSet()` is case-sensitive, so human data run through that
+  default gets `percent.mt` of exactly zero for every cell with nothing
+  saying so. `AddQCMetrics()` picks the pattern matching the object's own
+  feature names and reports which it chose; when no mitochondrial genes are
+  present at all — a targeted panel, say — it skips the metric and says so
+  rather than writing a column of zeros. Re-running is safe: an existing
+  column is left alone unless `overwrite = TRUE`.
+
 - `SplitSections()` splits each spatial FOV into its separate tissue
   sections (for slides with several serial sections per region). Pieces are
   found by DBSCAN on cell centroids with a density-adaptive radius; debris
@@ -35,9 +71,192 @@
   backslash is an escape character -- paths are now normalised to forward
   slashes, which a Windows temp directory needs.
 
+  Reports with many samples get three automatic adjustments. Figure
+  heights already scaled with panel count, but the width is fixed at nine
+  inches, so past about a dozen samples each one gets a quarter inch:
+  rotated names overlap, the leftmost runs off the device and is clipped
+  mid-word, and bar value labels collide. Above 12 samples the cell-count
+  and violin sections now put samples on the y axis, which gives every name
+  the full width of the column and grows the figure downwards, and a prefix
+  shared by every sample name is dropped from the axis labels and noted in
+  the figure caption (tables and the sidecar CSV keep the full names).
+  Above 15 samples the correlation heatmap drops its per-cell numbers --
+  36 samples is 1296 overlapping labels -- and orders rows and columns by
+  hierarchical clustering so block structure is visible. Reports with fewer
+  samples render exactly as before.
+
+  The Spatial QC section now draws one map per metric, each under its own
+  subheading, instead of a single map coloured by whichever metric happened
+  to come first in `metadata_cols` (in practice always `nFeature`). A new
+  `spatial_metrics` argument chooses them; the default is the resolved
+  `nFeature*` and `nCount*` columns, and any other `metadata_cols` entry
+  present on the samples can be named instead (`"volume"` for MERFISH, say).
+  Colour is clipped to each metric's 1st-99th percentile, so a handful of
+  very bright cells no longer flatten every real difference into the bottom
+  of the ramp, and the ramp switches to log when the clipped range still
+  spans more than a decade -- clipping guarantees no zeros are left for the
+  log to drop. The clip range is stated in the figure caption. Each map is a
+  full per-cell scatter over every FOV, so `spatial_metrics` is also the
+  lever when a spatial report gets too large to move around.
+
+  Five further additions, all automatic and all skipped when the data
+  doesn't support them:
+
+  - A binned tile map beside each per-cell spatial map (median per tile,
+    tiles of at least 3 cells). Once a section holds tens of thousands of
+    cells every point is sub-pixel, so the per-cell map hides exactly the
+    stripe and block artifacts that follow the imaging fields; the tile map
+    shows them, and costs a few hundred tiles instead of 100k points.
+  - A "QC-failed cells" section: per-sample counts and a map of where the
+    cells outside the suggested cutoffs sit. Failures clustered at an edge,
+    a fold or one region mean the cutoffs are catching an artifact rather
+    than bad cells. It mirrors `ApplyQCFilters()`'s skip rules, so a
+    degenerate or missing cutoff counts as no failure here either.
+  - `percent.blank`, the share of each cell's counts coming from
+    negative-control probes (MERFISH `Blank-*`, Xenium `NegControlProbe_*`
+    / `NegControlCodeword_*`). Nothing in this package strips those probes,
+    so finding them also means they are inflating `nCount` and riding
+    through normalization and clustering -- a message now says so.
+  - `transcripts_per_volume`, `nCount` over segmented cell volume or area,
+    which separates a genuinely small cell from a large badly imaged one.
+    Volume comes from the same mask as the counts, so this finds
+    under-filled cells, not segmentation merges.
+  - A cell-volume vs `nCount` scatter, which is where merges do show up.
+
+  The density overlay drops its legend above 12 samples. One entry per
+  sample was taking nearly half the figure width, squeezing the panels that
+  carry the signal, and no reader can match a curve to a name among that
+  many near-identical colours anyway.
+
   The section order changed in one place: the call that produced the report
   now appears as "Run parameters" at the end, beside the session info,
   rather than at the top.
+
+- `GenerateQCReport()` answers the question the cutoff table never could:
+  how many cells survive **all** the cutoffs at once. The existing table
+  reports `pct_pass` one metric at a time, but nobody filters one metric at
+  a time -- two metrics each keeping 95% of cells keep between 90% and 95%
+  jointly depending on how far their tails overlap, and a per-metric table
+  cannot distinguish those. Two new subsections under "Suggested filtering
+  cutoffs" give the number `ApplyQCFilters()` will actually produce, per
+  sample, and attribute the losses: how many cells each metric fails, and
+  how many it fails *alone*. The second column is the one that decides
+  anything, since a metric that never fails a cell on its own gives nothing
+  back if it is relaxed. The cutoff table itself gains a `usable` column
+  marking rows whose bounds collapse onto the median (a zero MAD, typically
+  a metric holding one value for nearly every cell); those filter nothing
+  and are excluded from both subsections, matching `ApplyQCFilters()`'s own
+  skip rules. The column is written to the sidecar CSV too, which
+  `ApplyQCFilters()` reads by column name and ignores.
+
+- `GenerateQCReport()` opens with a "Triage" section: samples whose own
+  median sits more than `mad_multiplier` MADs from the cohort's, measured
+  in the spread *across* samples rather than within one, and differing by
+  at least 5% of the cohort median as well. Thirty-six violins is not a
+  review; this is the short list to go and look at, and an empty list is
+  the good outcome. The relative floor is not cosmetic: a tight cohort
+  makes the across-sample MAD tiny, so without it a sample differing by one
+  percent sits hundreds of MADs out and the list fills with noise. A metric
+  where more than half the samples share one value has a MAD of exactly
+  zero -- which is precisely what a uniform cohort with one bad library
+  looks like -- so the scale falls back to the mean absolute deviation
+  there, rather than dropping the metric and hiding the one sample worth
+  seeing. Needs at least four samples.
+
+  The table reports both a size and a rarity, because neither alone reads
+  well: `mads_from_median` says whether a difference is unusual for this
+  cohort, and `vs_cohort` says how big it actually is. `vs_cohort` switches
+  units at 10x so it stays readable — an ordinary difference is a signed
+  percentage (`-77.9%`), but a sample at 5.6% haemoglobin against a cohort
+  median of 0.02 reads `282x` rather than `+28100%`. The unit travels with
+  each value, so the column is unambiguous either way, and a cohort median
+  of exactly zero reports `--` instead of dividing by it.
+
+- `GenerateQCReport()` derives two more per-cell metrics, both riding
+  through the existing violin, density and cutoff sections rather than
+  adding sections of their own. `pct_counts_in_top_N` (scater's metric,
+  with N following `top_n_genes`) is the share of a cell's counts held by
+  its own top N genes: the top-expressed-genes section is a sample-level
+  profile and cannot say which cells are responsible, and this catches a
+  population `log10GenesPerUMI` misses, since that score is a ratio of
+  totals and stays respectable for a cell with many genes detected at one
+  count each. `neighbor_distance` is the distance to each cell's
+  6th-nearest neighbour, per image: implausibly small spacing is
+  over-segmentation, large spacing is a tear or detached tissue, and
+  neither tail is visible in any count-based metric. It can also be passed
+  to `spatial_metrics` for a map. Measured in the coordinates' own units,
+  so compare across samples rather than reading absolute values.
+
+  `neighbor_distance` has no usable cutoff on a grid platform, and the
+  report now says so instead of leaving a violin with no width in it
+  looking like a failed render. Visium and Visium HD place spots and bins
+  on a fixed lattice, so every interior spot has the same k-th nearest
+  neighbour distance by construction — on an 8µm HD grid 99% of bins sit at
+  exactly `8 * sqrt(2)`, the MAD is zero, and `usable` comes back `FALSE`.
+  A note under QC distributions names every metric that is flat on every
+  sample, and for `neighbor_distance` adds why: the lattice, the measured
+  share of spots on the modal spacing, that the edge and hole sections
+  identify edge and hole spots more reliably anyway, and that the metric
+  earns its place on segmentation-based platforms (Xenium, MERSCOPE,
+  CosMx). The lattice is detected from the coordinates — the share of spots
+  on the modal spacing — not from a platform name the object may not carry.
+  The cutoff table names the flat metrics too, rather than only counting
+  the rows.
+
+- `GenerateQCReport()` adds three sections that appear only when the data
+  supports them, so a report never carries a sidebar entry it can never
+  fill. **Peak-set support** (ATAC) is deliberately not a per-sample peak
+  count: `CreateATACObjects()` builds one combined peak set shared by every
+  sample, so that number is identical by construction. What varies is how
+  much of the shared set a sample has any evidence for, and in at least 1%
+  of its cells -- a shallow library leaves a large share of the common
+  peaks empty. **Negative-control probes** (MERFISH/Xenium) says how far
+  the panel sits above the platform's noise floor, not just how much noise
+  there is: panel genes whose mean counts per cell fall below the 95th
+  percentile of the blank probes' own are not distinguishable from a
+  negative control in that section, yet are still normalized, scaled and
+  clustered on. **Tile uniformity** (spatial) turns the binned maps'
+  own tile medians into numbers -- spread as IQR over median, and the share
+  of tiles below half the section's median -- so a dim quadrant or a
+  dropped imaging field is a figure to read rather than something to spot
+  by eye in a wash of 100,000 sub-pixel points.
+
+- `GenerateQCReport()` handles multiome objects as multiome. Modality was
+  previously read off `DefaultAssay` alone, so an object with
+  `DefaultAssay = "ATAC"` had its top-expressed-genes, complexity-score and
+  pseudobulk-correlation sections skipped as though it were pure ATAC, even
+  with RNA counts sitting in another assay; and `nCount*` / `nFeature*`
+  resolution took whichever of `nCount_RNA` / `nCount_ATAC` happened to
+  sort first in the metadata, which was nobody's choice. Counts-based
+  sections now use the gene-indexed assay whenever the object has one, and
+  the gene assay's columns are preferred. An explicit `assay` still wins
+  outright, and an object whose default is already gene-indexed (ordinary
+  RNA, SCT or spatial) resolves exactly as before. Such objects also get an
+  `nCount_RNA` against `nCount_ATAC` scatter, the only place a
+  barcode-matching or nuclei-integrity failure shows up -- a cell with
+  healthy RNA and no ATAC passes every single-assay cutoff there is -- and
+  the header reports "Multiome" rather than "RNA" or "ATAC", which also
+  fixes the summary tile that reported a peak count as "Genes detected".
+
+- `GenerateQCReport()` now uses the derived metrics already on the object
+  instead of recomputing them. Any of `log10GenesPerUMI`,
+  `pct_counts_in_top_N`, `percent.blank`, `transcripts_per_volume` or
+  `neighbor_distance` found in `meta.data` is auto-surfaced the same
+  zero-argument way the ATAC and ambient-RNA columns already were, and the
+  matching derivation is skipped. Existing calls are unaffected — nothing
+  computes twice, and nothing changes if the columns aren't there — but
+  running `AddQCMetrics()` first now means the sidecar CSV names columns
+  `ApplyQCFilters()` can actually find. The assay-resolution helpers moved
+  from local closures inside `GenerateQCReport()` to package internals
+  (`R/qc-assay-utils.R`) so both functions resolve assays identically.
+
+- `GenerateQCReport()`'s automatic log10 transform now runs after every
+  derived metric has been computed, rather than only over `metadata_cols`.
+  `percent.blank`, `transcripts_per_volume` and the two new metrics are all
+  appended after the old transform point, so they were plotted on a linear
+  axis no matter how heavy their tails. Only the plotted values are
+  transformed; the cutoff table, summary table and sidecar CSV stay on the
+  raw scale, as `ApplyQCFilters()` needs.
 
 - `NeighborhoodEnrichment()` gains five additions, all opt-in: with default
   arguments it returns exactly what 2.8 returned, for the same `seed` and
@@ -115,6 +334,23 @@
   non-character `exclude_gene` is rejected up front.
 
 ## Bug fixes
+
+- `GenerateQCReport()`'s "QC-failed cells" section silently ignored every
+  one-sided cutoff. The failure count required both `suggest_lo` and
+  `suggest_hi` to be finite, but `atac_aware_cutoffs = TRUE` sets
+  `suggest_hi = Inf` on purpose for `TSS.enrichment` and
+  `pct_reads_in_peaks`, and `suggest_lo = 0` for `nucleosome_signal` and
+  `blacklist_ratio` -- so the four ATAC metrics most worth counting were
+  the four being dropped, and the map showed only the two-sided metrics
+  while claiming to show cells failing "at least one cutoff". A one-sided
+  cutoff still filters on the bound that remains, and is now counted; a
+  degenerate one (`suggest_lo == suggest_hi`, from a zero MAD) is still
+  correctly skipped. On a four-sample snATAC report this takes the metrics
+  counted from five to seven. The section also now shares one pass with the
+  new joint-survival table instead of computing its own, so the two agree
+  by construction, and it accounts for derived metrics (`percent.blank`,
+  `transcripts_per_volume`, the complexity score) that it previously could
+  not see at all because they were never columns of the spatial frame.
 
 - `PseudobulkDE()` produced an all-`NA` condition column whenever a level
   of `condition_col` contained an underscore (e.g. `"WT_4mo"`).

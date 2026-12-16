@@ -1257,15 +1257,60 @@ enrich <- NeighborhoodEnrichment(
   n_niches      = 6
 )
 enrich$z                            # source x target z-score matrix
+enrich$log2oe                       # log2((obs + 1) / (exp + 1)), comparable across samples
 integrated <- enrich$obj            # now carries a 'niche' metadata column
 
 # Visualize niches on the tissue
 SpatialDimPlot(integrated, group.by = "niche")
 
-# Enrichment heatmap
-library(pheatmap)
-pheatmap::pheatmap(enrich$z, cluster_rows = FALSE, cluster_cols = FALSE)
+# Enrichment heatmap, with significance stars taken from padj
+PlotNeighborhoodEnrichment(enrich)
 ```
+
+### Before you trust the default null
+
+The default shuffles labels across the whole FOV. On tissue with strong
+anatomy that is usually the wrong question: grey versus white matter,
+cortex versus medulla, or simply several serial sections on one slide
+will dominate the result, and almost every same-type pair comes back
+strongly enriched because the cell types are segregated by compartment,
+not because they seek each other out.
+
+`strata` restricts each shuffle to cells sharing a stratum — the
+interaction of the named metadata columns, within each FOV — so the null
+keeps that structure fixed and the test asks only whether types sit
+together *beyond* it:
+
+``` r
+# `matter` here is a per-cell grey/white call the analysis adds beforehand
+integrated <- NeighborhoodEnrichment(
+  integrated,
+  group.by = "domain",
+  strata   = c("section_id", "matter"),
+  max_dist = 30,      # microns: stops a cell at one section's edge counting
+                      # neighbours on a different section in the same FOV
+  per_fov  = TRUE     # each FOV's own statistics, from the same permutations
+)
+```
+
+A quick sanity check: on a planted dataset where cell type is perfectly
+determined by compartment, the unstratified null reports strong
+same-type enrichment and `strata` set to the compartment drives it to
+zero. If stratifying barely changes your result, the structure was not
+driving it.
+
+Three things worth knowing:
+
+- **`z` is not comparable between samples.** It grows with cell number,
+  so two animals differing in cell density give different `z` for
+  identical neighbourhoods. Compare on `log2oe` instead, and plot it
+  with `PlotNeighborhoodEnrichment(enrich, value = "log2oe")`.
+- **`NA` strata weaken the null silently.** Cells missing any stratum
+  column keep their label in every permutation rather than being
+  dropped. The function reports the count — if it is large, fix the
+  stratum assignment before interpreting anything.
+- **`n_cells` rides along** with the statistics, so you can require a
+  minimum number of cells per type before calling a difference.
 
 Complementary to `BuildMultipleNicheAssays()` — this one focuses on
 statistical enrichment of specific cell-type pairings; the other builds

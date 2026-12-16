@@ -21,6 +21,7 @@ GenerateQCReport(
   log_skewed = TRUE,
   log_threshold = 10,
   spatial_max_cols = 3,
+  spatial_metrics = NULL,
   complexity_score = TRUE
 )
 }
@@ -64,7 +65,9 @@ bordering a hole, ...). Default \code{"hole_layer"}. \code{NULL} skips
 the section.}
 
 \item{top_n_genes}{Number of top-expressed genes per sample to display.
-Default 20.}
+Default 20. Also sets the N in the derived per-cell
+\code{pct_counts_in_top_N} metric, so that metric needs no argument of
+its own.}
 
 \item{mad_multiplier}{Multiplier for MAD when suggesting cutoffs.
 Default 3 (the typical "outlier" threshold).}
@@ -94,7 +97,14 @@ correlation heatmap. Default DefaultAssay of each input.}
 \item{log_skewed}{Logical; if TRUE (default), automatically log10-transform
 metrics whose distribution has a heavy right tail (e.g.,
 \code{nCount_RNA}). A metric is log-transformed when its
-\code{max / median > log_threshold}.}
+\code{max / median > log_threshold}. This now runs after every derived
+metric has been computed rather than only over \code{metadata_cols}, so
+\code{percent.blank}, \code{transcripts_per_volume},
+\code{neighbor_distance} and \code{pct_counts_in_top_N} are considered
+too -- they have tails every bit as heavy as \code{nCount}'s and
+previously missed the pass entirely. Only the plotted values are
+transformed; the cutoff table, the summary table and the sidecar CSV
+stay on the raw scale, which is what \code{\link{ApplyQCFilters}} needs.}
 
 \item{log_threshold}{Ratio threshold for triggering log transformation.
 Default 10 (i.e., the metric's max is more than 10x its median).}
@@ -102,6 +112,18 @@ Default 10 (i.e., the metric's max is more than 10x its median).}
 \item{spatial_max_cols}{Maximum number of spatial-QC panels per row.
 Default 3 — caps facet density to keep panels wide enough that the
 FOV/sample names aren't truncated.}
+
+\item{spatial_metrics}{Which metrics to draw spatial maps for, one map
+per metric under its own subheading. \code{NULL} (default) uses the
+resolved \code{nFeature*} and \code{nCount*} columns -- features
+answer \"how much was detected here\" and counts \"how much was
+captured here\", and the two disagreeing is itself informative. Pass a
+subset (or any other \code{metadata_cols} entry present on the
+samples, e.g. \code{\"volume\"} for MERFISH, or the derived
+\code{\"neighbor_distance\"}) to change that; names that aren't
+present are dropped with a message. Each map is a full
+per-cell scatter over every FOV, so each one costs real file size --
+this is the lever if a report gets too large to move around.}
 
 \item{complexity_score}{Logical; if TRUE (default), derive a
 \code{log10GenesPerUMI} "complexity" (a.k.a. novelty) score per cell --
@@ -185,14 +207,59 @@ self-contained HTML file with no external assets, so it can be emailed
 or copied to a share as-is, and it has a print stylesheet (the sidebar
 is dropped, sections avoid page breaks) for saving to PDF.
 
+\strong{Many samples.} Figure heights have always scaled with panel
+count, but the width is fixed, so past about a dozen samples each one
+gets a quarter inch of a nine-inch axis: rotated names overlap, the
+leftmost runs off the device and is clipped mid-word, and bar value
+labels collide. Above 12 samples the report therefore puts samples on
+the \emph{y} axis in the cell-count and violin sections, giving every
+name the full width of the column and growing the figure downwards
+instead; it also drops a prefix shared by every sample name from the
+axis labels (noted in the figure caption -- tables and the sidecar CSV
+keep the full names). Above 15 samples the correlation heatmap drops its
+per-cell numbers, which are unreadable at that size, and orders rows and
+columns by hierarchical clustering so block structure is visible. All
+three are automatic; a report with fewer samples is unchanged.
+
+\strong{Multiome}: an object carrying both a gene-indexed assay and a
+\code{ChromatinAssay} is detected per sample, independently of which one
+is \code{DefaultAssay}. Previously the modality was read off
+\code{DefaultAssay} alone, so a multiome with \code{DefaultAssay = "ATAC"}
+had its top-expressed-genes, complexity-score and pseudobulk-correlation
+sections skipped as though it were a pure ATAC object, even though RNA
+counts were sitting in another assay; and the \code{nCount*}/
+\code{nFeature*} resolution took whichever of \code{nCount_RNA} /
+\code{nCount_ATAC} happened to sort first. Counts-based sections now use
+the gene-indexed assay whenever there is one, and the gene assay's
+\code{nCount*}/\code{nFeature*} columns are preferred. An explicit
+\code{assay} argument still wins outright, and an object whose default is
+already gene-indexed (ordinary RNA, SCT or spatial) resolves exactly as
+before. Such objects also get a per-cell \code{nCount_RNA} against
+\code{nCount_ATAC} scatter, which is the only place a barcode-matching or
+nuclei-integrity failure shows up -- a cell with healthy RNA and no ATAC
+passes every single-assay cutoff there is.
+
 Sections included:
 \enumerate{
+\item Triage — samples whose own median sits more than
+\code{mad_multiplier} MADs from the cohort's, measured in the spread
+\emph{across} samples rather than within one, and differing by at
+least 5\\% of the cohort median as well. Thirty-six violins is not a
+review; this is the short list to go and look at. Needs at least four
+samples for a cohort median to compare against. A metric where more
+than half the samples share one value has a MAD of exactly zero,
+which is what a uniform cohort with one bad library looks like, so
+the scale falls back to the mean absolute deviation there rather than
+dropping the metric and hiding the one sample worth seeing.
 \item Overview table — cells, genes, median QC metrics per sample.
 \item Cell-count bar plot — quickest possible visual outlier check.
 \item Violin distributions of \code{metadata_cols} per sample.
 \item Density overlay — same metrics, all samples overlaid in one panel.
 \item QC scatters: \code{nCount_RNA} vs \code{nFeature_RNA}, and
 \code{percent.mt} vs \code{nFeature_RNA}.
+\item QC scatter: cell volume vs \code{nCount} (segmentation-based
+platforms only).
+\item QC scatter: \code{nCount} RNA vs ATAC (multiome objects only).
 \item Top \code{top_n_genes} expressed genes per sample.
 \item Suggested filtering cutoffs (median ± \code{mad_multiplier} * MAD)
 and the cells that would survive each cutoff. When
@@ -203,7 +270,36 @@ matches their known "good" direction instead of a two-sided range
 \code{complexity_score = TRUE} (default), a derived
 \code{log10GenesPerUMI} "complexity" metric (see below) rides along
 in this table, and in the violin/density sections above, alongside
-every real \code{metadata_cols} metric.
+every real \code{metadata_cols} metric. A \code{usable} column marks
+rows whose bounds collapse onto the median (a zero MAD, typically a
+metric that holds the same value for nearly every cell): those filter
+nothing, and are excluded from the two subsections below exactly as
+\code{\link{ApplyQCFilters}} excludes them. The column is also
+written to the sidecar CSV; \code{ApplyQCFilters()} reads that file
+by column name and ignores it.
+\item Cells surviving all cutoffs, and which metric is doing the
+cutting. The cutoff table above is one metric at a time, which is not
+how anyone filters: two metrics each keeping 95\\% of cells keep
+between 90\\% and 95\\% jointly depending on how far their tails
+overlap, and a per-metric table cannot distinguish those. These two
+subsections give the number \code{\link{ApplyQCFilters}} will
+actually produce, per sample, plus how many cells each metric fails
+and how many it fails \emph{alone} -- the second being the one that
+decides anything, since a metric that never fails a cell on its own
+would give nothing back if it were relaxed.
+\item Peak-set support (ATAC samples only). Not a per-sample peak
+count: \code{\link{CreateATACObjects}} builds one combined peak set
+shared by every sample, so that number is identical by construction.
+What varies is how much of the shared set a sample has any evidence
+for, and in at least 1\\% of its cells -- a shallow or
+low-complexity library leaves a large share of the common peaks
+empty.
+\item Negative-control probes (platforms carrying them). How far the
+panel sits above the platform's own noise floor, rather than just
+how much noise there is: genes whose mean counts per cell fall below
+the 95th percentile of the blank probes' own are not distinguishable
+from a negative control in that section, yet are still normalized,
+scaled and clustered on.
 \item Cell-cycle phase breakdown (if a \code{Phase} column exists).
 \item Doublet calls (if \code{doublet_col} exists).
 \item Edge spots (if \code{edge_col} exists, e.g. from
@@ -214,8 +310,95 @@ and the \\% flagged, plus a spatial map coloured by ring.
 bordering internal gaps, and -- when both columns exist -- how many
 spots per sample survive both filters.
 \item Sample-sample pseudobulk correlation heatmap (>= 2 samples).
-\item Spatial QC maps per FOV (if \code{obj@images} is populated).
+\item Spatial QC maps per FOV (if \code{obj@images} is populated):
+one per-cell map and one binned tile map per metric in
+\code{spatial_metrics}. The tile map is what reveals stripe and
+block artifacts following the imaging fields, which a per-cell map
+hides once each cell is sub-pixel. A "tile uniformity" subsection
+turns the same tile medians into numbers: spread as inter-quartile
+range over the median (scale-free, so sections of different depth
+stay comparable) and the share of tiles below half the section's own
+median, which is what a dim quadrant or a dropped imaging field
+looks like without having to spot it by eye.
+\item QC-failed cells: where the cells outside the suggested cutoffs
+sit, per sample and on the tissue. Shares one pass with the
+joint-survival table above, so the two agree by construction, and
+the map now accounts for the derived metrics (\code{percent.blank},
+\code{transcripts_per_volume}, the complexity score) that it could
+not previously see. Uses the same skip rules as
+\code{\link{ApplyQCFilters}}, so a degenerate or missing cutoff
+counts as no failure -- but a \emph{one-sided} cutoff is not
+degenerate, and is now counted: \code{atac_aware_cutoffs} sets
+\code{suggest_hi = Inf} deliberately, and requiring both bounds to
+be finite had been silently discarding exactly those four ATAC
+metrics.
 \item Run parameters — the call that produced the report.
 \item Session info appendix.
 }
+
+\strong{Auto-detected extra metrics.} Four more per-cell metrics are
+derived when the data supports them, and ride through the violin,
+density and cutoff sections like any other, rather than each getting a
+section of its own.
+
+\code{pct_counts_in_top_N} (scater's metric, with N following
+\code{top_n_genes}) is the share of a cell's counts held by its own top N
+genes. The top-expressed-genes section is a sample-level profile: it can
+show that a library is dominated by a handful of genes but not which
+cells are responsible. This catches a population
+\code{log10GenesPerUMI} misses, since that score is a ratio of totals and
+stays respectable for a cell with many genes detected at one count each.
+Not computed for ATAC samples.
+
+\code{neighbor_distance} is the distance from each cell to its
+6th-nearest neighbour, computed per image so cells are never matched
+across sections. Both tails matter and neither is visible in any
+count-based metric: implausibly small spacing is over-segmentation (one
+nucleus split into several "cells" that then share one nucleus's
+transcripts), while large spacing marks a tear, a fold edge or detached
+tissue. The units are the coordinates' own -- microns on Xenium or
+MERSCOPE, pixels on Visium -- so compare across samples rather than
+reading absolute values. It can also be passed to
+\code{spatial_metrics} to get a map of it.
+
+\strong{On a grid platform this metric has no usable cutoff}, and the
+report says so rather than leaving a violin with no width in it looking
+like a failed render. Visium and Visium HD place spots and bins on a
+fixed lattice, so every interior spot has the same k-th nearest
+neighbour distance by construction: on an 8um HD grid 99\\% of bins sit
+at exactly \code{8 * sqrt(2)}. The MAD is therefore zero, the suggested
+cutoff collapses onto that one value, and \code{usable} is \code{FALSE}.
+The values do still rise at section edges and around tissue holes, where
+there are fewer neighbours to measure to, but the edge and hole sections
+identify those directly and more reliably. The lattice is detected from
+the data -- the share of spots sitting on the modal spacing -- rather
+than from a platform name the object may not carry, so this is decided
+by what the coordinates actually look like. A note under the QC
+distributions section names every metric that is flat on every sample,
+whichever metric it is, and explains the grid case specifically when
+\code{neighbor_distance} is one of them.
+
+\code{percent.blank} is the
+share of a cell's counts coming from negative-control probes
+(MERFISH \code{Blank-*}, Xenium \code{NegControlProbe_*} /
+\code{NegControlCodeword_*}) -- the platform's own false-positive
+measure. Nothing in this package strips those probes, so their presence
+also means they are inflating \code{nCount} and riding through
+normalization and clustering; a message says so when any are found.
+\code{transcripts_per_volume} is \code{nCount} divided by the
+segmented cell volume (or area), which separates a genuinely small cell
+from a large badly imaged one. Note the volume comes from the same
+segmentation mask as the counts, so a cell merged with its neighbour has
+roughly double of both and the ratio looks normal -- that failure shows
+up in the nCount-vs-volume scatter instead.
+}
+\seealso{
+\code{\link{AddQCMetrics}}, which computes the derived metrics
+above and writes them onto the object. Worth running first: the
+derived metrics are otherwise computed into this function's working
+copy and never written back, so the sidecar CSV names columns that do
+not exist in \code{meta.data} and \code{\link{ApplyQCFilters}} skips
+each one with \code{metric '<name>' not in metadata; skipping}. Any of
+these columns found on the object is used as-is and not recomputed.
+\code{\link{ApplyQCFilters}} applies the cutoffs this report suggests.
 }
