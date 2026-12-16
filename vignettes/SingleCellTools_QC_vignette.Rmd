@@ -125,19 +125,55 @@ metric, so lowering it filters harder. MAD is used rather than SD because the
 outliers you are trying to exclude would otherwise inflate the very statistic
 defining the threshold.
 
+**Start at the Triage section, not the violins.** With more than a handful of
+samples, scrolling violins is not a review. Triage lists only the samples
+whose own median sits far from the cohort's — more than `mad_multiplier` MADs
+of the *across-sample* spread, and at least 5% off the cohort median — so it
+is the short list to go and look at. An empty list is the good outcome, and a
+listed sample is a question rather than a verdict: a real biological
+difference between groups lands there too. It needs at least four samples to
+have a cohort to compare against.
+
+The report also derives several per-cell metrics you didn't ask for, which
+appear in the violins, densities and cutoff table alongside the ones you did:
+
+- `log10GenesPerUMI` — genes per UMI, the classic low-complexity signature.
+- `pct_counts_in_top_N` — share of a cell's counts in its own top N genes
+  (N follows `top_n_genes`). Catches what the complexity score misses: that
+  score is a ratio of totals and stays respectable for a cell with many genes
+  detected at one count each.
+- `percent.blank`, `transcripts_per_volume`, `neighbor_distance` — spatial
+  only, see §12.
+
+None of these need an argument; they appear when the data supports them.
+
 ## 3. Choosing cutoffs
 
 Open the HTML, then open the CSV. It has one row per (sample, metric):
 
 ```
-sample,metric,suggest_lo,suggest_hi,median,mad,pct_pass
-Alt1,nFeature_RNA,214,3180,641,489,0.94
-Alt1,percent.mt,0,8.7,1.2,2.1,0.96
+sample,metric,suggest_lo,suggest_hi,median,mad,usable,pct_pass
+Alt1,nFeature_RNA,214,3180,641,489,TRUE,0.94
+Alt1,percent.mt,0,8.7,1.2,2.1,TRUE,0.96
 ...
 ```
 
 Edit `suggest_lo` / `suggest_hi` freely — extra columns are ignored by the
-filter and passed through. Some judgement:
+filter and passed through.
+
+**Read `pct_pass` as a per-metric number, not a cell count.** It is the share
+surviving *that one metric*, and nobody filters one metric at a time: two
+metrics each keeping 95% of cells keep somewhere between 90% and 95% jointly,
+depending on how far their tails overlap. The "Cells surviving all cutoffs"
+subsection in the report gives the real number — the one `ApplyQCFilters()`
+will produce — and "Which metric is doing the cutting" says where it went.
+In that second table, `n_only_this` is the column that decides anything: a
+metric failing many cells but almost none *on its own* is overlapping with
+another metric, so relaxing it would get nearly nothing back. A metric with a
+large `n_only_this` is the one actually setting your cell count, and is where
+to spend your judgement.
+
+Some judgement:
 
 - **`percent.mt` deserves a hard ceiling, not a MAD interval.** If a sample is
   uniformly high-mitochondrial, its median is high and MAD-based cutoffs will
@@ -148,8 +184,14 @@ filter and passed through. Some judgement:
   a sample its suggested quantiles coincide, and `suggest_lo == suggest_hi`
   would keep only cells matching that exact value. `ApplyQCFilters()` detects
   that (and missing or inverted bounds) and skips *that metric for that
-  sample*, leaving the others in force. Watch for the message — it usually
-  means the metric is uninformative for that sample.
+  sample*, leaving the others in force. The report marks these with
+  `usable = FALSE` so you can see them before you run the filter rather than
+  from a message afterwards. It usually means the metric is uninformative for
+  that sample.
+- **A one-sided row is not degenerate.** With `atac_aware_cutoffs = TRUE`,
+  `TSS.enrichment` and `pct_reads_in_peaks` come back with
+  `suggest_hi = Inf`, and `nucleosome_signal` / `blacklist_ratio` with
+  `suggest_lo = 0`. Those still filter, on the bound that remains.
 
 ## 4. `ApplyQCFilters()` — applying them
 
@@ -403,6 +445,49 @@ fields. The report also gains a **QC-failed cells** section showing where
 the cells outside the suggested cutoffs sit — failures clustered at a
 section edge, a fold or one region mean the cutoffs are catching an artifact
 rather than bad cells.
+
+Below the binned maps, a **tile uniformity** table turns those same tile
+medians into numbers: spread as inter-quartile range over the median (so
+sections of different depth stay comparable) and the share of tiles below
+half the section's own median. A dim quadrant or a dropped imaging field is
+then a figure you can sort on rather than something to spot by eye in a wash
+of sub-pixel points.
+
+Three per-cell metrics appear automatically on spatial data, and ride through
+the violins and cutoff table like any other:
+
+- **`percent.blank`** — share of a cell's counts from negative-control probes
+  (MERFISH `Blank-*`, Xenium `NegControlProbe_*`). Note that nothing in this
+  package strips those probes, so if they're still in the matrix they are also
+  inflating `nCount` and riding through normalization and clustering. The
+  report says so when it finds them.
+- **`transcripts_per_volume`** — `nCount` over segmented cell volume, which
+  separates a genuinely small cell from a large badly imaged one. It does
+  *not* catch segmentation merges: a cell merged with its neighbour has
+  roughly double of both and the ratio looks normal. The nCount-vs-volume
+  scatter is what shows those.
+- **`neighbor_distance`** — distance to each cell's 6th-nearest neighbour,
+  per image. Implausibly small spacing is over-segmentation (one nucleus
+  split into several "cells", which then share one nucleus's transcripts);
+  large spacing is a tear, a fold edge or detached tissue. Neither tail is
+  visible in any count-based metric. The units are the coordinates' own —
+  microns on Xenium/MERSCOPE, pixels on Visium — so compare across samples
+  rather than reading absolute values. Pass it to `spatial_metrics` to get a
+  map of it. **On Visium and Visium HD this metric has no usable cutoff** —
+  spots and bins sit on a fixed lattice, so every interior spot has the same
+  neighbour distance by construction (on an 8µm HD grid, 99% of bins land on
+  exactly `8 * sqrt(2)`), the MAD is zero, and `usable` is `FALSE`. The
+  report detects the lattice from the coordinates and explains it in a note
+  under QC distributions, so you don't have to work out why the violin is
+  flat. Use the edge and hole sections there instead; the metric is doing
+  real work only on segmentation-based platforms.
+
+For panel-based platforms there is also a **Negative-control probes**
+section, which asks the question `percent.blank` can't: not how much noise
+there is, but whether your panel is above it. Any gene whose mean counts per
+cell fall below the 95th percentile of the blank probes' own is not
+distinguishable from a negative control in that section — and will still be
+normalized, scaled and clustered on unless you drop it.
 
 One judgement call specific to spatial: a low-count spot at the tissue edge is
 usually an artifact, while a low-count spot in the middle of dense tissue may

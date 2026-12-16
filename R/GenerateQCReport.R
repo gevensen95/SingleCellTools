@@ -80,8 +80,36 @@
 #' columns by hierarchical clustering so block structure is visible. All
 #' three are automatic; a report with fewer samples is unchanged.
 #'
+#' \strong{Multiome}: an object carrying both a gene-indexed assay and a
+#' \code{ChromatinAssay} is detected per sample, independently of which one
+#' is \code{DefaultAssay}. Previously the modality was read off
+#' \code{DefaultAssay} alone, so a multiome with \code{DefaultAssay = "ATAC"}
+#' had its top-expressed-genes, complexity-score and pseudobulk-correlation
+#' sections skipped as though it were a pure ATAC object, even though RNA
+#' counts were sitting in another assay; and the \code{nCount*}/
+#' \code{nFeature*} resolution took whichever of \code{nCount_RNA} /
+#' \code{nCount_ATAC} happened to sort first. Counts-based sections now use
+#' the gene-indexed assay whenever there is one, and the gene assay's
+#' \code{nCount*}/\code{nFeature*} columns are preferred. An explicit
+#' \code{assay} argument still wins outright, and an object whose default is
+#' already gene-indexed (ordinary RNA, SCT or spatial) resolves exactly as
+#' before. Such objects also get a per-cell \code{nCount_RNA} against
+#' \code{nCount_ATAC} scatter, which is the only place a barcode-matching or
+#' nuclei-integrity failure shows up -- a cell with healthy RNA and no ATAC
+#' passes every single-assay cutoff there is.
+#'
 #' Sections included:
 #' \enumerate{
+#'   \item Triage — samples whose own median sits more than
+#'     \code{mad_multiplier} MADs from the cohort's, measured in the spread
+#'     \emph{across} samples rather than within one, and differing by at
+#'     least 5\% of the cohort median as well. Thirty-six violins is not a
+#'     review; this is the short list to go and look at. Needs at least four
+#'     samples for a cohort median to compare against. A metric where more
+#'     than half the samples share one value has a MAD of exactly zero,
+#'     which is what a uniform cohort with one bad library looks like, so
+#'     the scale falls back to the mean absolute deviation there rather than
+#'     dropping the metric and hiding the one sample worth seeing.
 #'   \item Overview table — cells, genes, median QC metrics per sample.
 #'   \item Cell-count bar plot — quickest possible visual outlier check.
 #'   \item Violin distributions of \code{metadata_cols} per sample.
@@ -90,6 +118,7 @@
 #'     \code{percent.mt} vs \code{nFeature_RNA}.
 #'   \item QC scatter: cell volume vs \code{nCount} (segmentation-based
 #'     platforms only).
+#'   \item QC scatter: \code{nCount} RNA vs ATAC (multiome objects only).
 #'   \item Top \code{top_n_genes} expressed genes per sample.
 #'   \item Suggested filtering cutoffs (median ± \code{mad_multiplier} * MAD)
 #'     and the cells that would survive each cutoff. When
@@ -100,7 +129,36 @@
 #'     \code{complexity_score = TRUE} (default), a derived
 #'     \code{log10GenesPerUMI} "complexity" metric (see below) rides along
 #'     in this table, and in the violin/density sections above, alongside
-#'     every real \code{metadata_cols} metric.
+#'     every real \code{metadata_cols} metric. A \code{usable} column marks
+#'     rows whose bounds collapse onto the median (a zero MAD, typically a
+#'     metric that holds the same value for nearly every cell): those filter
+#'     nothing, and are excluded from the two subsections below exactly as
+#'     \code{\link{ApplyQCFilters}} excludes them. The column is also
+#'     written to the sidecar CSV; \code{ApplyQCFilters()} reads that file
+#'     by column name and ignores it.
+#'   \item Cells surviving all cutoffs, and which metric is doing the
+#'     cutting. The cutoff table above is one metric at a time, which is not
+#'     how anyone filters: two metrics each keeping 95\% of cells keep
+#'     between 90\% and 95\% jointly depending on how far their tails
+#'     overlap, and a per-metric table cannot distinguish those. These two
+#'     subsections give the number \code{\link{ApplyQCFilters}} will
+#'     actually produce, per sample, plus how many cells each metric fails
+#'     and how many it fails \emph{alone} -- the second being the one that
+#'     decides anything, since a metric that never fails a cell on its own
+#'     would give nothing back if it were relaxed.
+#'   \item Peak-set support (ATAC samples only). Not a per-sample peak
+#'     count: \code{\link{CreateATACObjects}} builds one combined peak set
+#'     shared by every sample, so that number is identical by construction.
+#'     What varies is how much of the shared set a sample has any evidence
+#'     for, and in at least 1\% of its cells -- a shallow or
+#'     low-complexity library leaves a large share of the common peaks
+#'     empty.
+#'   \item Negative-control probes (platforms carrying them). How far the
+#'     panel sits above the platform's own noise floor, rather than just
+#'     how much noise there is: genes whose mean counts per cell fall below
+#'     the 95th percentile of the blank probes' own are not distinguishable
+#'     from a negative control in that section, yet are still normalized,
+#'     scaled and clustered on.
 #'   \item Cell-cycle phase breakdown (if a \code{Phase} column exists).
 #'   \item Doublet calls (if \code{doublet_col} exists).
 #'   \item Edge spots (if \code{edge_col} exists, e.g. from
@@ -115,18 +173,71 @@
 #'     one per-cell map and one binned tile map per metric in
 #'     \code{spatial_metrics}. The tile map is what reveals stripe and
 #'     block artifacts following the imaging fields, which a per-cell map
-#'     hides once each cell is sub-pixel.
+#'     hides once each cell is sub-pixel. A "tile uniformity" subsection
+#'     turns the same tile medians into numbers: spread as inter-quartile
+#'     range over the median (scale-free, so sections of different depth
+#'     stay comparable) and the share of tiles below half the section's own
+#'     median, which is what a dim quadrant or a dropped imaging field
+#'     looks like without having to spot it by eye.
 #'   \item QC-failed cells: where the cells outside the suggested cutoffs
-#'     sit, per sample and on the tissue. Uses the same skip rules as
+#'     sit, per sample and on the tissue. Shares one pass with the
+#'     joint-survival table above, so the two agree by construction, and
+#'     the map now accounts for the derived metrics (\code{percent.blank},
+#'     \code{transcripts_per_volume}, the complexity score) that it could
+#'     not previously see. Uses the same skip rules as
 #'     \code{\link{ApplyQCFilters}}, so a degenerate or missing cutoff
-#'     counts as no failure.
+#'     counts as no failure -- but a \emph{one-sided} cutoff is not
+#'     degenerate, and is now counted: \code{atac_aware_cutoffs} sets
+#'     \code{suggest_hi = Inf} deliberately, and requiring both bounds to
+#'     be finite had been silently discarding exactly those four ATAC
+#'     metrics.
 #'   \item Run parameters — the call that produced the report.
 #'   \item Session info appendix.
 #' }
 #'
-#' \strong{Auto-detected extra metrics.} Two more per-cell metrics are
+#' \strong{Auto-detected extra metrics.} Four more per-cell metrics are
 #' derived when the data supports them, and ride through the violin,
-#' density and cutoff sections like any other. \code{percent.blank} is the
+#' density and cutoff sections like any other, rather than each getting a
+#' section of its own.
+#'
+#' \code{pct_counts_in_top_N} (scater's metric, with N following
+#' \code{top_n_genes}) is the share of a cell's counts held by its own top N
+#' genes. The top-expressed-genes section is a sample-level profile: it can
+#' show that a library is dominated by a handful of genes but not which
+#' cells are responsible. This catches a population
+#' \code{log10GenesPerUMI} misses, since that score is a ratio of totals and
+#' stays respectable for a cell with many genes detected at one count each.
+#' Not computed for ATAC samples.
+#'
+#' \code{neighbor_distance} is the distance from each cell to its
+#' 6th-nearest neighbour, computed per image so cells are never matched
+#' across sections. Both tails matter and neither is visible in any
+#' count-based metric: implausibly small spacing is over-segmentation (one
+#' nucleus split into several "cells" that then share one nucleus's
+#' transcripts), while large spacing marks a tear, a fold edge or detached
+#' tissue. The units are the coordinates' own -- microns on Xenium or
+#' MERSCOPE, pixels on Visium -- so compare across samples rather than
+#' reading absolute values. It can also be passed to
+#' \code{spatial_metrics} to get a map of it.
+#'
+#' \strong{On a grid platform this metric has no usable cutoff}, and the
+#' report says so rather than leaving a violin with no width in it looking
+#' like a failed render. Visium and Visium HD place spots and bins on a
+#' fixed lattice, so every interior spot has the same k-th nearest
+#' neighbour distance by construction: on an 8um HD grid 99\% of bins sit
+#' at exactly \code{8 * sqrt(2)}. The MAD is therefore zero, the suggested
+#' cutoff collapses onto that one value, and \code{usable} is \code{FALSE}.
+#' The values do still rise at section edges and around tissue holes, where
+#' there are fewer neighbours to measure to, but the edge and hole sections
+#' identify those directly and more reliably. The lattice is detected from
+#' the data -- the share of spots sitting on the modal spacing -- rather
+#' than from a platform name the object may not carry, so this is decided
+#' by what the coordinates actually look like. A note under the QC
+#' distributions section names every metric that is flat on every sample,
+#' whichever metric it is, and explains the grid case specifically when
+#' \code{neighbor_distance} is one of them.
+#'
+#' \code{percent.blank} is the
 #' share of a cell's counts coming from negative-control probes
 #' (MERFISH \code{Blank-*}, Xenium \code{NegControlProbe_*} /
 #' \code{NegControlCodeword_*}) -- the platform's own false-positive
@@ -168,7 +279,9 @@
 #'   bordering a hole, ...). Default \code{"hole_layer"}. \code{NULL} skips
 #'   the section.
 #' @param top_n_genes Number of top-expressed genes per sample to display.
-#'   Default 20.
+#'   Default 20. Also sets the N in the derived per-cell
+#'   \code{pct_counts_in_top_N} metric, so that metric needs no argument of
+#'   its own.
 #' @param mad_multiplier Multiplier for MAD when suggesting cutoffs.
 #'   Default 3 (the typical "outlier" threshold).
 #' @param atac_aware_cutoffs Logical; if TRUE (default), the suggested
@@ -197,7 +310,14 @@
 #' @param log_skewed Logical; if TRUE (default), automatically log10-transform
 #'   metrics whose distribution has a heavy right tail (e.g.,
 #'   \code{nCount_RNA}). A metric is log-transformed when its
-#'   \code{max / median > log_threshold}.
+#'   \code{max / median > log_threshold}. This now runs after every derived
+#'   metric has been computed rather than only over \code{metadata_cols}, so
+#'   \code{percent.blank}, \code{transcripts_per_volume},
+#'   \code{neighbor_distance} and \code{pct_counts_in_top_N} are considered
+#'   too -- they have tails every bit as heavy as \code{nCount}'s and
+#'   previously missed the pass entirely. Only the plotted values are
+#'   transformed; the cutoff table, the summary table and the sidecar CSV
+#'   stay on the raw scale, which is what \code{\link{ApplyQCFilters}} needs.
 #' @param log_threshold Ratio threshold for triggering log transformation.
 #'   Default 10 (i.e., the metric's max is more than 10x its median).
 #' @param spatial_metrics Which metrics to draw spatial maps for, one map
@@ -206,8 +326,9 @@
 #'   answer \"how much was detected here\" and counts \"how much was
 #'   captured here\", and the two disagreeing is itself informative. Pass a
 #'   subset (or any other \code{metadata_cols} entry present on the
-#'   samples, e.g. \code{\"volume\"} for MERFISH) to change that; names
-#'   that aren't present are dropped with a message. Each map is a full
+#'   samples, e.g. \code{\"volume\"} for MERFISH, or the derived
+#'   \code{\"neighbor_distance\"}) to change that; names that aren't
+#'   present are dropped with a message. Each map is a full
 #'   per-cell scatter over every FOV, so each one costs real file size --
 #'   this is the lever if a report gets too large to move around.
 #' @param spatial_max_cols Maximum number of spatial-QC panels per row.
@@ -302,12 +423,68 @@ GenerateQCReport <- function(obj,
   # peaks (top expressed genes, the complexity/novelty score, pseudobulk
   # correlation) -- everything else (violins, cutoffs, summary table) is
   # metric-name-agnostic and applies to ATAC's own QC columns unchanged.
-  .is_chromatin_assay <- function(o, a) inherits(o[[a]], "ChromatinAssay")
+  .is_chromatin_assay <- function(o, a) {
+    if (is.null(a) || is.na(a)) return(FALSE)
+    inherits(tryCatch(o[[a]], error = function(e) NULL), "ChromatinAssay")
+  }
+
+  # Which assay counts are read from, and whether the object also carries a
+  # peak assay alongside. Deciding this from DefaultAssay alone was wrong for
+  # a multiome: an object with DefaultAssay = "ATAC" has perfectly good RNA
+  # counts sitting in another assay, yet every gene-indexed section (top
+  # expressed genes, the complexity score, the pseudobulk correlation
+  # heatmap) was skipped as though it were a pure ATAC object. `is_atac` now
+  # means "no gene-indexed assay is available here", not "the default assay
+  # happens to be peaks".
+  #
+  # Deliberately conservative: an explicit `assay` wins outright, and the
+  # default assay is used whenever it is gene-indexed -- so an ordinary RNA,
+  # SCT or spatial object resolves exactly as before, including keeping SCT
+  # as the counts source when SCT is the default. Only a default that is
+  # itself a ChromatinAssay triggers the search for a gene-indexed assay
+  # elsewhere in the object, which is precisely the case that was broken.
+  .resolve_assays <- function(o, assay) {
+    av      <- tryCatch(as.character(SeuratObject::Assays(o)),
+                        error = function(e) character(0))
+    default <- if (!is.null(assay)) assay else
+      tryCatch(Seurat::DefaultAssay(o), error = function(e) NA_character_)
+    chrom <- if (length(av))
+      vapply(av, function(x) .is_chromatin_assay(o, x), logical(1)) else logical(0)
+    atac_assay <- if (any(chrom)) av[chrom][1] else NA_character_
+
+    if (!is.null(default) && !is.na(default) && !.is_chromatin_assay(o, default)) {
+      return(list(gene = default, atac = atac_assay,
+                  counts_from = default, is_atac = FALSE))
+    }
+    # A user who explicitly asked for the peak assay gets the peak assay.
+    if (!is.null(assay)) {
+      return(list(gene = NA_character_, atac = atac_assay,
+                  counts_from = assay, is_atac = TRUE))
+    }
+    gene_pool <- if (length(av)) av[!chrom] else character(0)
+    if (length(gene_pool)) {
+      pref <- intersect(c("RNA", "Spatial", "Xenium"), gene_pool)
+      g    <- if (length(pref)) pref[1] else gene_pool[1]
+      return(list(gene = g, atac = atac_assay, counts_from = g, is_atac = FALSE))
+    }
+    list(gene = NA_character_, atac = atac_assay,
+         counts_from = default, is_atac = TRUE)
+  }
+
+  # Feature count of the assay counts were actually read from. `nrow(obj)`
+  # reports the DEFAULT assay, which on a multiome with an ATAC default is a
+  # peak count being labelled "Genes detected".
+  .assay_nrow <- function(o, a) {
+    n <- tryCatch(nrow(o[[a]]), error = function(e) NULL)
+    if (is.null(n) || !length(n)) n <- tryCatch(nrow(o), error = function(e) NA_real_)
+    as.numeric(n)[1]
+  }
 
   if (inherits(obj, "Seurat")) {
     src_obj <- obj
-    a       <- if (is.null(assay)) Seurat::DefaultAssay(src_obj) else assay
-    is_atac <- .is_chromatin_assay(src_obj, a)
+    ra      <- .resolve_assays(src_obj, assay)
+    a       <- ra$counts_from
+    is_atac <- ra$is_atac
     md_full <- src_obj@meta.data
     if (sample_col %in% colnames(md_full)) {
       split_key <- as.character(md_full[[sample_col]])
@@ -331,18 +508,21 @@ GenerateQCReport <- function(obj,
         counts  = if (!is.null(full_counts)) full_counts[, cells, drop = FALSE] else NULL,
         images  = src_obj@images,
         cells   = cells,
-        is_atac = is_atac
+        is_atac = is_atac,
+        gene_assay = ra$gene,
+        atac_assay = ra$atac
       )
     })
     names(samples) <- names(sample_to_cells)
-    n_genes_per_sample <- setNames(rep(nrow(src_obj), length(samples)),
-                                    names(samples))
+    n_genes_per_sample <- setNames(
+      rep(.assay_nrow(src_obj, a), length(samples)), names(samples))
   } else if (is.list(obj) &&
              all(vapply(obj, inherits, logical(1), "Seurat"))) {
     if (is.null(names(obj))) names(obj) <- paste0("obj_", seq_along(obj))
     samples <- lapply(names(obj), function(nm) {
-      o <- obj[[nm]]
-      a <- if (is.null(assay)) Seurat::DefaultAssay(o) else assay
+      o  <- obj[[nm]]
+      ra <- .resolve_assays(o, assay)
+      a  <- ra$counts_from
       list(
         name    = nm,
         md      = o@meta.data,
@@ -352,7 +532,10 @@ GenerateQCReport <- function(obj,
         ),
         images  = o@images,
         cells   = colnames(o),
-        is_atac = .is_chromatin_assay(o, a)
+        is_atac = ra$is_atac,
+        gene_assay = ra$gene,
+        atac_assay = ra$atac,
+        n_genes    = .assay_nrow(o, a)
       )
     })
     names(samples) <- names(obj)
@@ -360,7 +543,7 @@ GenerateQCReport <- function(obj,
     # `integer`, so a strict integer(1) template fails with
     #   "values must be type 'integer', but FUN(X[[1]]) result is type 'double'"
     # Use numeric(1) which accepts both.
-    n_genes_per_sample <- vapply(obj, nrow, numeric(1))
+    n_genes_per_sample <- vapply(samples, function(s) s$n_genes, numeric(1))
     names(n_genes_per_sample) <- names(obj)
   } else {
     stop("`obj` must be a Seurat object or a list of Seurat objects.")
@@ -371,16 +554,33 @@ GenerateQCReport <- function(obj,
   # that matches the pattern in the data, so the report works for Spatial,
   # Xenium, ATAC, etc. without requiring the user to pass metadata_cols.
   all_cols <- unique(unlist(lapply(samples, function(s) colnames(s$md))))
+
+  # On a multiome both nCount_RNA and nCount_ATAC exist, and taking the first
+  # grep hit meant the report silently described whichever assay happened to
+  # sort first in the metadata -- not a choice anyone made. Prefer the column
+  # belonging to the gene-indexed assay counts were read from, falling back
+  # to the peak assay only when there is no gene-indexed one.
+  gene_assays <- unique(stats::na.omit(vapply(samples,
+    function(s) if (is.null(s$gene_assay)) NA_character_ else
+      as.character(s$gene_assay)[1], character(1))))
+  atac_assays <- unique(stats::na.omit(vapply(samples,
+    function(s) if (is.null(s$atac_assay)) NA_character_ else
+      as.character(s$atac_assay)[1], character(1))))
+  .prefer_assay_col <- function(cands) {
+    if (!length(cands)) return(NA_character_)
+    prefix <- sub("_.*$", "", cands[1])
+    for (a in c(gene_assays, atac_assays)) {
+      hit <- cands[cands == paste0(prefix, "_", a)]
+      if (length(hit)) return(hit[1])
+    }
+    cands[1]
+  }
   resolve_one <- function(req) {
     if (req %in% all_cols) return(req)
-    if (startsWith(req, "nFeature")) {
-      m <- grep("^nFeature", all_cols, value = TRUE)
-      return(if (length(m)) m[1] else NA_character_)
-    }
-    if (startsWith(req, "nCount")) {
-      m <- grep("^nCount", all_cols, value = TRUE)
-      return(if (length(m)) m[1] else NA_character_)
-    }
+    if (startsWith(req, "nFeature"))
+      return(.prefer_assay_col(grep("^nFeature", all_cols, value = TRUE)))
+    if (startsWith(req, "nCount"))
+      return(.prefer_assay_col(grep("^nCount", all_cols, value = TRUE)))
     NA_character_
   }
   # Segmentation-based platforms (MERFISH/MERSCOPE, Xenium) carry a per-cell
@@ -417,6 +617,38 @@ GenerateQCReport <- function(obj,
   }
   metadata_cols <- resolved
 
+  # ---- Wide per-cell frame ------------------------------------------------
+  # `long_qc` is what the violins plot and may be log-transformed; `cutoffs_df`
+  # is per (sample, metric). Neither can answer the question people actually
+  # act on -- how many cells survive ALL the cutoffs together -- because that
+  # needs every metric for the same cell side by side, on the raw scale the
+  # cutoffs were derived on. This frame is that: one row per cell, one column
+  # per metric, raw values only. Derived metrics (complexity, percent.blank,
+  # transcripts_per_volume, ...) add their own columns as they're computed.
+  #
+  # `.cid` keys sample + barcode rather than barcode alone: when `obj` is a
+  # list of objects, two samples can legitimately carry the same barcode.
+  cid <- function(sample, cell) paste0(sample, "\r", cell)
+  cell_qc <- do.call(rbind, lapply(samples, function(s) {
+    d <- data.frame(.cid   = cid(s$name, rownames(s$md)),
+                    sample = s$name,
+                    stringsAsFactors = FALSE, row.names = NULL)
+    for (mc in metadata_cols) {
+      d[[mc]] <- if (mc %in% colnames(s$md))
+        suppressWarnings(as.numeric(s$md[[mc]])) else NA_real_
+    }
+    d
+  }))
+  put_cell_metric <- function(metric, sample, cell, value) {
+    if (is.null(cell_qc)) return(invisible(NULL))
+    v  <- rep(NA_real_, nrow(cell_qc))
+    ix <- match(cid(sample, cell), cell_qc$.cid)
+    ok <- !is.na(ix)
+    if (any(ok)) v[ix[ok]] <- as.numeric(value)[ok]
+    cell_qc[[metric]] <<- v
+    invisible(NULL)
+  }
+
   # ---- Long-format QC frame for violin/density --------------------------
   message("--- Collecting metadata across ", length(samples), " sample(s) ---")
   long_qc <- do.call(rbind, lapply(samples, function(s) {
@@ -429,40 +661,12 @@ GenerateQCReport <- function(obj,
   }))
   if (!is.null(long_qc)) rownames(long_qc) <- NULL
 
-  # ---- Optionally log10-transform heavy-tailed metrics ------------------
-  # Count distributions (nCount_*) routinely span 2-3 orders of magnitude;
-  # plotting them on a linear axis squeezes 90 percent of cells into a thin
-  # strip at the bottom. Auto-transform any metric whose max/median exceeds
-  # `log_threshold`. The metric name is suffixed with " (log10)" so the
-  # axis labels reflect what's actually shown.
-  if (isTRUE(log_skewed) && !is.null(long_qc)) {
-    metric_skew <- vapply(unique(long_qc$metric), function(m) {
-      v <- long_qc$value[long_qc$metric == m]
-      v <- v[is.finite(v) & v > 0]
-      if (length(v) < 10) return(FALSE)
-      med <- stats::median(v)
-      if (med <= 0) return(FALSE)
-      (max(v) / med) > log_threshold
-    }, logical(1))
-    metrics_to_log <- names(metric_skew)[metric_skew]
-    if (length(metrics_to_log)) {
-      message("Log10-transforming heavy-tailed metric(s): ",
-              paste(metrics_to_log, collapse = ", "))
-      for (m in metrics_to_log) {
-        # log10(1+x), not log10(x) restricted to value > 0 -- metrics like
-        # percent.hb/percent.rb legitimately have many exact zeros; the old
-        # `value > 0` mask log10-transformed only the positive values and
-        # left zeros untouched at their original scale, mixing an
-        # untransformed 0 in with log10-of-positive values on what's now
-        # labeled a "(log10)" axis -- a broken/misleading combined scale.
-        # log10(1+0) = 0, so zeros land at a sensible point on the
-        # transformed scale too.
-        idx <- long_qc$metric == m & long_qc$value >= 0
-        long_qc$value[idx] <- log10(1 + long_qc$value[idx])
-        long_qc$metric[long_qc$metric == m] <- paste0(m, " (log10)")
-      }
-    }
-  }
+  # NOTE: the log10-skew transform used to run here, which meant it only ever
+  # saw the metadata_cols metrics. Every metric derived further down
+  # (percent.blank, transcripts_per_volume, ...) was appended afterwards and
+  # so was plotted on a linear axis no matter how heavy its tail. The block
+  # now runs once, after every metric has been appended -- see
+  # "Optionally log10-transform heavy-tailed metrics" below.
 
   # ---- Summary table -----------------------------------------------------
   summary_df <- data.frame(
@@ -484,11 +688,12 @@ GenerateQCReport <- function(obj,
   # RNA, Spatial, Xenium, ATAC, etc.
   scatter_df <- do.call(rbind, lapply(samples, function(s) {
     md <- s$md
-    feat_col  <- grep("^nFeature", colnames(md), value = TRUE)[1]
-    count_col <- grep("^nCount",   colnames(md), value = TRUE)[1]
+    feat_col  <- .prefer_assay_col(grep("^nFeature", colnames(md), value = TRUE))
+    count_col <- .prefer_assay_col(grep("^nCount",   colnames(md), value = TRUE))
     if (is.na(feat_col) || is.na(count_col)) return(NULL)
     data.frame(
       sample     = s$name,
+      cell       = rownames(md),
       nFeature   = md[[feat_col]],
       nCount     = md[[count_col]],
       percent.mt = if ("percent.mt" %in% colnames(md)) md$percent.mt else NA_real_,
@@ -562,6 +767,7 @@ GenerateQCReport <- function(obj,
         mad         = round(m,   2),
         suggest_lo  = round(lo,  2),
         suggest_hi  = round(hi,  2),
+        usable      = .qc_cutoff_usable(lo, hi),
         n_total     = n_total,
         n_pass      = n_pass,
         pct_pass    = round(100 * n_pass / max(1, n_total), 1),
@@ -615,6 +821,7 @@ GenerateQCReport <- function(obj,
           mad         = round(m,   2),
           suggest_lo  = round(lo,  2),
           suggest_hi  = round(hi,  2),
+          usable      = .qc_cutoff_usable(lo, hi),
           n_total     = n_total,
           n_pass      = n_pass,
           pct_pass    = round(100 * n_pass / max(1, n_total), 1),
@@ -622,6 +829,8 @@ GenerateQCReport <- function(obj,
         )
       }))
       cutoffs_df <- if (is.null(cutoffs_df)) complexity_cutoffs else rbind(cutoffs_df, complexity_cutoffs)
+      put_cell_metric("log10GenesPerUMI", comp_sample,
+                      scatter_df$cell[ok], comp_vals)
     }
   }
 
@@ -652,17 +861,41 @@ GenerateQCReport <- function(obj,
       bl  <- Matrix::colSums(s$counts[rows, , drop = FALSE])
       ok  <- is.finite(tot) & tot > 0
       if (!any(ok)) return(NULL)
-      data.frame(sample = s$name, metric = "percent.blank",
+      data.frame(sample = s$name, cell = colnames(s$counts)[ok],
+                 metric = "percent.blank",
                  value  = 100 * as.numeric(bl[ok]) / as.numeric(tot[ok]),
                  stringsAsFactors = FALSE)
     }))
     if (!is.null(blank_long) && nrow(blank_long)) {
-      long_qc <- if (is.null(long_qc)) blank_long else rbind(long_qc, blank_long)
+      put_cell_metric("percent.blank", blank_long$sample, blank_long$cell,
+                      blank_long$value)
       blank_cut <- .qc_derived_cutoffs(blank_long$value, blank_long$sample,
                                        "percent.blank", mad_multiplier)
       cutoffs_df <- if (is.null(cutoffs_df)) blank_cut else
         rbind(cutoffs_df, blank_cut)
+      blank_long <- blank_long[, c("sample", "metric", "value"), drop = FALSE]
+      long_qc <- if (is.null(long_qc)) blank_long else rbind(long_qc, blank_long)
     }
+    # How far above the platform's own noise floor the panel actually sits.
+    # percent.blank says how much of a cell is noise; it cannot say whether a
+    # given gene is distinguishable from that noise. A panel gene whose mean
+    # count per cell sits below the blank probes' own mean is not measuring
+    # anything in this section, and will still be normalized, scaled and
+    # clustered on as though it were.
+    blank_lod <- .qc_blank_lod(samples, blank_re)
+    if (!is.null(blank_lod)) {
+      worst <- blank_lod[which.max(blank_lod$pct_genes_below_floor), ]
+      if (worst$n_genes_below_floor > 0) {
+        message(sprintf(
+          "    Worst section (%s): %d of %d panel genes (%.1f%%) fall below the blank floor.",
+          worst$sample, worst$n_genes_below_floor, worst$n_genes,
+          worst$pct_genes_below_floor))
+      }
+    }
+    blank_lod_genes <- .qc_blank_lod_genes(samples, blank_re)
+  } else {
+    blank_lod <- NULL
+    blank_lod_genes <- NULL
   }
 
   # ---- Transcripts per unit volume ---------------------------------------
@@ -687,8 +920,52 @@ GenerateQCReport <- function(obj,
                                       "transcripts_per_volume", mad_multiplier)
       cutoffs_df <- if (is.null(cutoffs_df)) dens_cut else
         rbind(cutoffs_df, dens_cut)
+      put_cell_metric("transcripts_per_volume", dens_long$sample,
+                      scatter_df$cell[ok], dens_long$value)
     }
   }
+
+  # ---- Share of a cell's counts in its own top genes ---------------------
+  # scater's pct_counts_in_top_N, computed per cell. The "Top expressed genes
+  # per sample" section below is a sample-level profile: it can show that a
+  # library is dominated by a handful of genes, but not WHICH cells are
+  # responsible. A cell with most of its counts in twenty genes is an
+  # ambient-heavy droplet or a dying cell, and it is a different population
+  # from the one log10GenesPerUMI catches (that score is a ratio of totals
+  # and stays respectable for a cell with many genes detected at one count
+  # each). N follows `top_n_genes` so this needs no new argument. ATAC
+  # samples are excluded: "share of fragments in the top twenty peaks" has no
+  # comparable reading.
+  topn_metric <- sprintf("pct_counts_in_top_%d", top_n_genes)
+  topn_long <- do.call(rbind, lapply(samples, function(s) {
+    if (isTRUE(s$is_atac) || is.null(s$counts) || !nrow(s$counts)) return(NULL)
+    fr <- .qc_top_count_fraction(s$counts, top_n_genes)
+    if (is.null(fr)) return(NULL)
+    ok <- is.finite(fr)
+    if (!any(ok)) return(NULL)
+    data.frame(sample = s$name, cell = colnames(s$counts)[ok],
+               metric = topn_metric, value = fr[ok],
+               stringsAsFactors = FALSE, row.names = NULL)
+  }))
+  if (!is.null(topn_long) && nrow(topn_long)) {
+    put_cell_metric(topn_metric, topn_long$sample, topn_long$cell,
+                    topn_long$value)
+    topn_cut <- .qc_derived_cutoffs(topn_long$value, topn_long$sample,
+                                    topn_metric, mad_multiplier)
+    cutoffs_df <- if (is.null(cutoffs_df)) topn_cut else
+      rbind(cutoffs_df, topn_cut)
+    topn_long <- topn_long[, c("sample", "metric", "value"), drop = FALSE]
+    long_qc <- if (is.null(long_qc)) topn_long else rbind(long_qc, topn_long)
+  }
+
+  # ---- Shared peak-set support (ATAC) ------------------------------------
+  # Not "peaks per sample": CreateATACObjects() deliberately builds ONE
+  # combined peak set across samples, so a per-sample peak count is identical
+  # by construction and tells you nothing. What does vary is how much of that
+  # shared set each sample actually supports -- a shallow or low-complexity
+  # library leaves a large share of the common peaks empty, which is a depth
+  # problem worth catching before integration rather than after.
+  peak_support <- .qc_peak_support(samples)
 
   # ---- Cell cycle (if Phase column exists in any sample) -----------------
   cc_df <- do.call(rbind, lapply(samples, function(s) {
@@ -812,12 +1089,63 @@ GenerateQCReport <- function(obj,
     if (!is.null(spatial_df) && nrow(spatial_df) == 0) spatial_df <- NULL
   }
 
+  # ---- Local cell spacing -------------------------------------------------
+  # Distance from each cell to its 6th-nearest neighbour, per image. Both
+  # tails are informative and neither is visible in any count-based metric:
+  # an implausibly small spacing is over-segmentation (one nucleus split into
+  # several "cells", which then share one nucleus's transcripts), while a
+  # large one marks a tear, a fold edge or detached tissue. RANN is already a
+  # hard dependency (detect_fov_edges, detect_tissue_holes), so this costs no
+  # new package. Units are whatever the coordinates are in -- microns on
+  # Xenium/MERSCOPE, pixels on Visium -- so compare samples, not absolutes.
+  spatial_extra <- character(0)
+  neighbor_grid <- FALSE
+  neighbor_modal_share <- NA_real_
+  if (!is.null(spatial_df)) {
+    nn_d <- .qc_neighbor_distance(spatial_df, k = 6)
+    if (!is.null(nn_d) && any(is.finite(nn_d))) {
+      spatial_df$neighbor_distance <- nn_d
+      spatial_extra <- c(spatial_extra, "neighbor_distance")
+      # Grid platforms (Visium, Visium HD) place spots or bins on a fixed
+      # lattice, so the k-th nearest neighbour is the same distance for
+      # every interior spot and the distribution is a spike. Detect that
+      # from the data rather than from a platform name: if most values sit
+      # on one number, this is a lattice, the MAD is zero, and a MAD-based
+      # cutoff on it cannot filter anything. The metric still marks edge
+      # and hole-adjacent spots, which have fewer neighbours to measure to
+      # -- it is the cutoff that is meaningless, not the values. Say so in
+      # the report rather than leaving a flat violin unexplained.
+      neighbor_modal_share <- .qc_grid_share(nn_d)
+      neighbor_grid <- isTRUE(neighbor_modal_share > 0.4)
+      if (neighbor_grid) {
+        message(sprintf(
+          "--- neighbor_distance: %.0f%% of spots share one spacing (%.3g) ---",
+          100 * neighbor_modal_share,
+          stats::median(nn_d[is.finite(nn_d)])))
+        message("    This is a grid platform (Visium / Visium HD), so the ",
+                "metric has no usable cutoff. Use the edge and hole ",
+                "sections instead; it is informative on segmentation-based ",
+                "platforms (Xenium, MERSCOPE, CosMx).")
+      }
+      ok <- is.finite(nn_d)
+      nn_long <- data.frame(sample = spatial_df$sample[ok],
+                            metric = "neighbor_distance",
+                            value  = nn_d[ok], stringsAsFactors = FALSE)
+      put_cell_metric("neighbor_distance", spatial_df$sample[ok],
+                      spatial_df$cell[ok], nn_d[ok])
+      nn_cut <- .qc_derived_cutoffs(nn_long$value, nn_long$sample,
+                                    "neighbor_distance", mad_multiplier)
+      cutoffs_df <- if (is.null(cutoffs_df)) nn_cut else rbind(cutoffs_df, nn_cut)
+      long_qc <- if (is.null(long_qc)) nn_long else rbind(long_qc, nn_long)
+    }
+  }
+
   # Which metrics get a spatial map. The map used to be hardcoded to
   # intersect(metadata_cols, ...)[1] -- in practice always nFeature -- even
   # though spatial_df already carries every requested metric.
   spatial_metric_list <- character(0)
   if (!is.null(spatial_df)) {
-    avail <- intersect(metadata_cols, colnames(spatial_df))
+    avail <- intersect(c(metadata_cols, spatial_extra), colnames(spatial_df))
     if (is.null(spatial_metrics)) {
       spatial_metric_list <- c(grep("^nFeature", avail, value = TRUE)[1],
                                grep("^nCount",   avail, value = TRUE)[1])
@@ -835,6 +1163,93 @@ GenerateQCReport <- function(obj,
       spatial_metric_list <- avail[1]
     }
   }
+
+  # ---- Optionally log10-transform heavy-tailed metrics ------------------
+  # Count distributions (nCount_*) routinely span 2-3 orders of magnitude;
+  # plotting them on a linear axis squeezes 90 percent of cells into a thin
+  # strip at the bottom. Auto-transform any metric whose max/median exceeds
+  # `log_threshold`. The metric name is suffixed with " (log10)" so the
+  # axis labels reflect what's actually shown.
+  #
+  # Runs here, after every derived metric has been appended, rather than
+  # straight after long_qc is first built: metrics added later
+  # (percent.blank, transcripts_per_volume, neighbor_distance,
+  # pct_counts_in_top_N) have tails every bit as heavy as nCount's, and used
+  # to miss this pass entirely. Only long_qc is touched -- cutoffs_df,
+  # summary_df and cell_qc stay on the raw scale, which is what
+  # ApplyQCFilters() needs.
+  if (isTRUE(log_skewed) && !is.null(long_qc)) {
+    metric_skew <- vapply(unique(long_qc$metric), function(m) {
+      v <- long_qc$value[long_qc$metric == m]
+      v <- v[is.finite(v) & v > 0]
+      if (length(v) < 10) return(FALSE)
+      med <- stats::median(v)
+      if (med <= 0) return(FALSE)
+      (max(v) / med) > log_threshold
+    }, logical(1))
+    metrics_to_log <- names(metric_skew)[metric_skew]
+    if (length(metrics_to_log)) {
+      message("Log10-transforming heavy-tailed metric(s): ",
+              paste(metrics_to_log, collapse = ", "))
+      for (m in metrics_to_log) {
+        # log10(1+x), not log10(x) restricted to value > 0 -- metrics like
+        # percent.hb/percent.rb legitimately have many exact zeros; the old
+        # `value > 0` mask log10-transformed only the positive values and
+        # left zeros untouched at their original scale, mixing an
+        # untransformed 0 in with log10-of-positive values on what's now
+        # labeled a "(log10)" axis -- a broken/misleading combined scale.
+        # log10(1+0) = 0, so zeros land at a sensible point on the
+        # transformed scale too.
+        idx <- long_qc$metric == m & long_qc$value >= 0
+        long_qc$value[idx] <- log10(1 + long_qc$value[idx])
+        long_qc$metric[long_qc$metric == m] <- paste0(m, " (log10)")
+      }
+    }
+  }
+
+  # ---- Joint survival across all cutoffs ---------------------------------
+  # cutoffs_df reports pct_pass one metric at a time, but nobody filters one
+  # metric at a time. Two metrics each keeping 95% of cells keep anywhere
+  # between 90% and 95% jointly depending on how far their tails overlap,
+  # and the per-metric table cannot distinguish those. This is the number
+  # ApplyQCFilters() will actually produce, plus which metric is doing the
+  # cutting -- including how many cells each metric is solely responsible
+  # for losing, which is what says whether dropping a cutoff would get
+  # anything back.
+  fail_all      <- .qc_fail_counts(cell_qc, cutoffs_df)
+  survival_df   <- NULL
+  waterfall_df  <- NULL
+  if (!is.null(fail_all)) {
+    survival_df  <- .qc_survival(cell_qc, fail_all)
+    waterfall_df <- .qc_waterfall(fail_all, cell_qc)
+  }
+
+  # ---- Note for metrics that are flat everywhere --------------------------
+  # Built here rather than in the Rmd because the wording depends on which
+  # metrics are involved, and because a flat violin with no explanation
+  # reads like a broken render rather than a property of the platform.
+  flat_metrics <- .qc_flat_metrics(cutoffs_df)
+  flat_note <- .qc_flat_note(
+    flat_metrics, mad_multiplier,
+    neighbor_grid = neighbor_grid,
+    modal_share   = neighbor_modal_share,
+    spacing       = if (!is.null(spatial_df) &&
+                        "neighbor_distance" %in% colnames(spatial_df))
+      stats::median(spatial_df$neighbor_distance, na.rm = TRUE) else NA_real_)
+
+  # ---- Per-sample triage --------------------------------------------------
+  # Thirty-six violins is not a review, it is a wall. Compare each sample's
+  # own median against the cohort's, in MADs of the across-sample spread, and
+  # name the ones that stand out. Needs enough samples for a cohort MAD to
+  # mean anything, so it is skipped below four.
+  triage_df <- .qc_triage(summary_df, metadata_cols, mad_multiplier)
+
+  # ---- Multiome: RNA against ATAC on the same cells -----------------------
+  # Only possible when one object carries both assays, and not reachable from
+  # any single-assay metric: a cell with healthy RNA and almost no ATAC (or
+  # the reverse) is a barcode-matching or nuclei-integrity problem, not a
+  # cell that fails any one threshold.
+  multiome_df <- .qc_multiome_frame(samples, gene_assays, atac_assays)
 
   # ---- Compute dynamic figure heights for facetted panels ---------------
   # Each top-genes panel needs enough vertical room to render `top_n_genes`
@@ -950,28 +1365,38 @@ GenerateQCReport <- function(obj,
   # ---- Binned spatial maps and QC-failure map ----------------------------
   spatial_bins <- .qc_spatial_bins(spatial_df, spatial_metric_list)
 
+  # How evenly a metric is spread across one section. A per-cell map at
+  # 100k cells is a solid wash of colour and a dim quadrant can hide in it;
+  # the tile medians already computed above make the same thing a number.
+  # Dispersion is IQR/median across tiles, which is scale-free, so sections
+  # with different overall depth stay comparable.
+  spatial_uniformity <- .qc_spatial_uniformity(spatial_bins)
+
+  # The QC-failure map now reads its failures from the same cell_qc pass the
+  # joint-survival table uses, instead of recomputing them against whichever
+  # metrics happened to be columns of spatial_df. The two therefore agree by
+  # construction, and the map accounts for derived metrics (percent.blank,
+  # transcripts_per_volume, the complexity score) that it previously could
+  # not see at all.
   fail_metrics <- 0L
   fail_summary <- NULL
-  if (!is.null(spatial_df) && !is.null(cutoffs_df)) {
-    fc <- .qc_fail_counts(spatial_df, cutoffs_df)
-    if (!is.null(fc)) {
-      spatial_df$qc_n_fail <- fc$n_fail
-      spatial_df$qc_status <- ifelse(fc$n_fail > 0L, "Fails >= 1 cutoff",
-                                     "Passes all")
-      fail_metrics <- fc$n_metrics
-      agg <- stats::aggregate(list(n_fail = fc$n_fail > 0L),
-                              by = list(sample = spatial_df$sample),
-                              FUN = sum)
-      tot <- stats::aggregate(list(n_cells = fc$n_fail),
-                              by = list(sample = spatial_df$sample),
-                              FUN = length)
-      fail_summary <- merge(tot, agg, by = "sample")
-      fail_summary$pct_failing <- round(
-        100 * fail_summary$n_fail / pmax(1, fail_summary$n_cells), 1)
-      names(fail_summary)[names(fail_summary) == "n_fail"] <- "n_failing"
-      fail_summary <- fail_summary[order(-fail_summary$pct_failing), ]
-      rownames(fail_summary) <- NULL
-    }
+  if (!is.null(spatial_df) && !is.null(fail_all)) {
+    ix <- match(cid(spatial_df$sample, spatial_df$cell), cell_qc$.cid)
+    nf <- fail_all$n_fail[ix]
+    nf[is.na(nf)] <- 0L
+    spatial_df$qc_n_fail <- nf
+    spatial_df$qc_status <- ifelse(nf > 0L, "Fails >= 1 cutoff", "Passes all")
+    fail_metrics <- fail_all$n_metrics
+    agg <- stats::aggregate(list(n_fail = nf > 0L),
+                            by = list(sample = spatial_df$sample), FUN = sum)
+    tot <- stats::aggregate(list(n_cells = nf),
+                            by = list(sample = spatial_df$sample), FUN = length)
+    fail_summary <- merge(tot, agg, by = "sample")
+    fail_summary$pct_failing <- round(
+      100 * fail_summary$n_fail / pmax(1, fail_summary$n_cells), 1)
+    names(fail_summary)[names(fail_summary) == "n_fail"] <- "n_failing"
+    fail_summary <- fail_summary[order(-fail_summary$pct_failing), ]
+    rownames(fail_summary) <- NULL
   }
 
   edge_map <- if (!is.null(edge_summary) && !is.null(spatial_df))
@@ -984,8 +1409,15 @@ GenerateQCReport <- function(obj,
   # here rather than in the Rmd because `samples` (with each element's
   # is_atac flag) isn't stashed.
   is_atac_vec <- vapply(samples, function(s) isTRUE(s$is_atac), logical(1))
+  # "Multiome" means both assays on the SAME cells; "RNA + ATAC" means a
+  # mixed list of separate RNA and ATAC objects. They need different readings
+  # and used to be indistinguishable in the header.
+  both_vec <- vapply(samples, function(s)
+    !isTRUE(s$is_atac) && !is.null(s$atac_assay) && !is.na(s$atac_assay),
+    logical(1))
   modality <- if (all(is_atac_vec)) "ATAC" else
-    if (any(is_atac_vec)) "RNA + ATAC" else "RNA"
+    if (any(both_vec)) "Multiome" else
+      if (any(is_atac_vec)) "RNA + ATAC" else "RNA"
   pkg_version <- tryCatch(
     as.character(utils::packageVersion("SingleCellTools")),
     error = function(e) NA_character_)
@@ -1029,7 +1461,24 @@ GenerateQCReport <- function(obj,
     spatial_bins       = spatial_bins,
     fail_metrics       = fail_metrics,
     fail_summary       = fail_summary,
-    spatial_strip_size = spatial_strip_size
+    spatial_strip_size = spatial_strip_size,
+    survival_df        = survival_df,
+    waterfall_df       = waterfall_df,
+    triage_df          = triage_df,
+    triage_mult        = mad_multiplier,
+    peak_support       = peak_support,
+    blank_lod          = blank_lod,
+    blank_lod_genes    = blank_lod_genes,
+    spatial_uniformity = spatial_uniformity,
+    multiome_df        = multiome_df,
+    topn_metric        = if (is.null(topn_long)) NULL else topn_metric,
+    flat_metrics       = flat_metrics,
+    flat_note          = flat_note,
+    neighbor_grid      = neighbor_grid,
+    neighbor_modal_share = neighbor_modal_share,
+    neighbor_spacing   = if (!is.null(spatial_df) &&
+                             "neighbor_distance" %in% colnames(spatial_df))
+      stats::median(spatial_df$neighbor_distance, na.rm = TRUE) else NA_real_
   ), data_path)
 
   # ---- Build Rmd ---------------------------------------------------------
@@ -1078,6 +1527,74 @@ GenerateQCReport <- function(obj,
       c(per_cell, binned)
     }))
   }
+
+  # Sections that only exist when the data supports them. The established
+  # sections all render unconditionally and print a skipnote when they have
+  # nothing to say, which is right for anything a reader might reasonably
+  # expect to find. These four are different: an scRNA report has no business
+  # carrying a sidebar entry for peak-set support, and a reader scanning the
+  # sidebar of a spatial report should not have to learn that "Multiome
+  # coverage" is permanently empty. They are built here and spliced in below,
+  # so a report that can't fill them never mentions them.
+  uniformity_chunk <- if (is.null(spatial_uniformity)) character(0) else c(
+    "### Tile uniformity", "",
+    paste("Spread of the tile medians above, per section. `dispersion` is the",
+          "inter-quartile range over the median, so sections of different",
+          "depth stay comparable; `pct_weak_tiles` is the share of tiles",
+          "below half that section's own median -- which is what a dim",
+          "quadrant or a dropped imaging field looks like as a number."), "",
+    "```{r spatial_uniformity, results='asis'}",
+    "kable_html(b$spatial_uniformity)",
+    "```", "")
+
+  peak_chunk <- if (is.null(peak_support)) character(0) else c(
+    "## Peak-set support", "",
+    paste("`CreateATACObjects()` builds one combined peak set shared by every",
+          "sample, so a per-sample peak count is identical by construction.",
+          "What varies is how much of that set a sample has any evidence for:",
+          "a shallow or low-complexity library leaves a large share of the",
+          "common peaks empty, and that is worth catching before integration",
+          "rather than after."), "",
+    "```{r peak_support, results='asis'}",
+    "kable_html(b$peak_support)",
+    "```", "")
+
+  blank_chunk <- if (is.null(blank_lod)) character(0) else c(
+    "## Negative-control probes", "",
+    paste("`percent.blank` above says how much of a cell is noise. This says",
+          "whether the panel is above that noise: `blank_floor` is the 95th",
+          "percentile of the negative-control probes' own mean counts per",
+          "cell, and a panel gene below it is not distinguishable from a",
+          "negative control in that section -- while still being normalized,",
+          "scaled and clustered on as though it were signal."), "",
+    "```{r blank_lod, results='asis'}",
+    "kable_html(b$blank_lod)",
+    "```", "",
+    if (is.null(blank_lod_genes)) character(0) else c(
+      "The weakest genes below the floor, per section (capped at 15 each).", "",
+      "```{r blank_lod_genes, results='asis'}",
+      "kable_html(b$blank_lod_genes)",
+      "```", ""))
+
+  multiome_chunk <- if (is.null(multiome_df)) character(0) else c(
+    "## QC scatter (RNA vs ATAC)", "",
+    paste("Both assays on the same cells. A cell with healthy RNA and almost",
+          "no ATAC -- or the reverse -- is a barcode-matching or",
+          "nuclei-integrity problem rather than a cell that fails any one",
+          "threshold, and no single-assay metric can see it: such a cell",
+          "passes every RNA cutoff, and the ATAC cutoffs were derived over",
+          "the cells that have ATAC at all."), "",
+    "```{r multiome_scatter, results='asis', fig.height=5}",
+    "d <- b$multiome_df",
+    "ggplot2::ggplot(d, ggplot2::aes(x = rna, y = atac)) +",
+    "  ggplot2::geom_point(size = 0.2, alpha = 0.3) +",
+    "  ggplot2::facet_wrap(~ sample) +",
+    "  ggplot2::scale_x_log10() +",
+    "  ggplot2::scale_y_log10() +",
+    "  SingleCellTools::Ol_Reliable() +",
+    "  ggplot2::labs(x = paste0(d$rna_label[1], ' (log10)'),",
+    "                y = paste0(d$atac_label[1], ' (log10)'))",
+    "```", "")
 
   rmd <- c(
     "---",
@@ -1255,7 +1772,9 @@ GenerateQCReport <- function(obj,
     "  kpi('Samples', nrow(s)),",
     "  kpi('Cells', nm(sum(s$n_cells)),",
     "      sprintf('%s median per sample', nm(stats::median(s$n_cells)))),",
-    "  kpi('Genes detected', nm(stats::median(s$n_genes)), 'median per sample'))",
+    "  # 'Genes' is wrong for a peak-indexed assay.",
+    "  kpi(if (identical(b$modality, 'ATAC')) 'Peaks detected' else 'Genes detected',",
+    "      nm(stats::median(s$n_genes)), 'median per sample'))",
     "if (!is.null(b$scatter_df)) {",
     "  sc <- b$scatter_df",
     "  cards <- c(cards,",
@@ -1266,6 +1785,25 @@ GenerateQCReport <- function(obj,
     "      sprintf('%.1f', stats::median(sc$percent.mt, na.rm = TRUE)), 'median per cell'))",
     "}",
     "cat('<div class=\"qc-kpis\">', paste(cards, collapse = ''), '</div>', sep = '')",
+    "```",
+    "",
+    "## Triage",
+    "",
+    sprintf(paste("Samples whose own median sits more than %s MADs from the",
+                  "cohort's, measured in the spread across samples rather",
+                  "than within one. Thirty-six violins is not a review; this",
+                  "is the short list to go and look at. An empty list is the",
+                  "good outcome, and a flagged sample is a question, not a",
+                  "verdict -- a genuine biological difference between groups",
+                  "will land here too."), format(mad_multiplier)),
+    "",
+    "```{r triage, results='asis'}",
+    "if (is.null(b$triage_df)) {",
+    "  skipnote(paste('Nothing stands out, or there are too few samples',",
+    "                 '(fewer than four) for a cohort median to compare against.'))",
+    "} else {",
+    "  kable_html(b$triage_df)",
+    "}",
     "```",
     "",
     "## Overview",
@@ -1345,6 +1883,12 @@ GenerateQCReport <- function(obj,
     "}",
     "```",
     "",
+    "```{r flatnote, results='asis'}",
+    "# A panel with no width in it reads like a failed render. Say what it is.",
+    "if (!is.null(b$flat_note))",
+    "  cat(sprintf('<div class=\"qc-skip\">%s</div>', b$flat_note))",
+    "```",
+    "",
     "## QC density overlay",
     "",
     "The same metrics with every sample overlaid, which makes a sample sitting apart from the rest easier to spot.",
@@ -1422,6 +1966,7 @@ GenerateQCReport <- function(obj,
     "} else skipnote('No per-cell volume/area column found; segmentation-based platforms only.')",
     "```",
     "",
+    multiome_chunk,
     "## Top expressed genes per sample",
     "",
     "A profile dominated by a handful of genes usually points to ambient RNA or a stressed library.",
@@ -1449,10 +1994,53 @@ GenerateQCReport <- function(obj,
     "if (is.null(b$cutoffs_df)) {",
     "  skipnote('No metrics available to derive cutoffs from.')",
     "} else {",
+    "  # Tolerate a cutoffs table without the column rather than killing the",
+    "  # whole render over a footnote.",
+    "  nd <- if ('usable' %in% colnames(b$cutoffs_df))",
+    "    sum(!b$cutoffs_df$usable, na.rm = TRUE) else 0L",
+    "  if (nd > 0 && length(b$flat_metrics))",
+    "    cat(sprintf('<p>Flat on every sample, so never applied: %s. See the note under QC distributions.</p>',",
+    "                paste0('<code>', b$flat_metrics, '</code>', collapse = ', ')))",
+    "  if (nd > 0) cat(sprintf(",
+    "    '<p>%d row(s) have <code>usable = FALSE</code>: the bounds collapse onto the median (a zero MAD, usually a metric that is the same value for nearly every cell), so they filter nothing and are not counted below.</p>', nd))",
     "  kable_html(b$cutoffs_df)",
     "}",
     "```",
     "",
+    "### Cells surviving all cutoffs",
+    "",
+    paste("The table above is one metric at a time, which is not how anyone",
+          "filters. Two metrics each keeping 95% of cells keep somewhere",
+          "between 90% and 95% jointly, depending on how far their tails",
+          "overlap, and a per-metric table cannot tell those apart. This is",
+          "the number `ApplyQCFilters()` will actually produce."),
+    "",
+    "```{r survival, results='asis'}",
+    "if (is.null(b$survival_df)) {",
+    "  skipnote('No usable cutoffs to apply jointly.')",
+    "} else {",
+    "  cat(sprintf('<p>Against %d usable cutoff(s) per sample.</p>', b$fail_metrics))",
+    "  kable_html(b$survival_df)",
+    "}",
+    "```",
+    "",
+    "### Which metric is doing the cutting",
+    "",
+    paste("`n_only_this` is the column that decides anything: a metric",
+          "responsible for many failures but for almost none on its own is",
+          "riding along with another metric, so relaxing it would get nearly",
+          "nothing back. A metric with a large `n_only_this` is the one",
+          "actually setting your cell count."),
+    "",
+    "```{r waterfall, results='asis'}",
+    "if (is.null(b$waterfall_df)) {",
+    "  skipnote('No usable cutoffs to attribute failures to.')",
+    "} else {",
+    "  kable_html(b$waterfall_df)",
+    "}",
+    "```",
+    "",
+    peak_chunk,
     "## Cell cycle",
     "",
     "Phase proportions per sample, from a `Phase` column written by cell-cycle scoring.",
@@ -1560,6 +2148,8 @@ GenerateQCReport <- function(obj,
     "",
     spatial_chunks,
     "",
+    uniformity_chunk,
+    blank_chunk,
     "## QC-failed cells",
     "",
     "Where the cells outside the suggested cutoffs sit. Failures clustered at a section edge, a fold or one region mean the cutoffs are catching an artifact rather than bad cells -- scattered failures are the normal case.",
@@ -1708,10 +2298,111 @@ GenerateQCReport <- function(obj,
     data.frame(sample = nm, metric = metric,
                median = round(med, 3), mad = round(m, 3),
                suggest_lo = round(lo, 3), suggest_hi = round(hi, 3),
+               usable = .qc_cutoff_usable(lo, hi),
                n_total = n_total, n_pass = n_pass,
                pct_pass = round(100 * n_pass / max(1, n_total), 1),
                stringsAsFactors = FALSE)
   }))
+}
+
+# Is a suggested cutoff capable of filtering anything? Two ways it isn't:
+# a degenerate MAD (every value identical, or a metric that is zero for
+# nearly every cell) collapses lo and hi onto the median, and a missing
+# bound leaves nothing to compare against. A one-sided cutoff is NOT
+# degenerate: atac_aware_cutoffs sets suggest_hi = Inf on purpose, and that
+# still filters on the bound that remains. Mirrors ApplyQCFilters()'s own
+# skip rules, so the report never promises a filter that won't be applied.
+#' @keywords internal
+#' @noRd
+.qc_cutoff_usable <- function(lo, hi) {
+  isTRUE(!is.na(lo) && !is.na(hi) && (is.finite(lo) || is.finite(hi)) && hi > lo)
+}
+
+# Metrics with no usable cutoff on ANY sample -- i.e. ones that are flat
+# everywhere, not merely degenerate on one sample. These still get plotted,
+# so a reader meets a violin with no width in it and deserves to be told
+# why rather than left to wonder whether the render broke.
+#' @keywords internal
+#' @noRd
+.qc_flat_metrics <- function(cutoffs_df) {
+  if (is.null(cutoffs_df) || !"usable" %in% colnames(cutoffs_df)) return(character(0))
+  by_metric <- split(cutoffs_df$usable, cutoffs_df$metric)
+  names(by_metric)[!vapply(by_metric, function(u) any(u %in% TRUE), logical(1))]
+}
+
+# Share of values sitting on the single most common spacing. On a grid
+# platform (Visium, Visium HD) every interior spot has the same k-th nearest
+# neighbour distance, so this is near 1; on a segmentation-based platform
+# spacing genuinely varies and it is small. Detecting the lattice from the
+# data beats keying off a platform name, which the object may not carry.
+#' @keywords internal
+#' @noRd
+.qc_grid_share <- function(values) {
+  v <- values[is.finite(values)]
+  if (!length(v)) return(NA_real_)
+  med <- stats::median(v)
+  # Relative tolerance, because the spacing is in the coordinates' own units
+  # -- microns, pixels or array indices, differing by orders of magnitude.
+  mean(abs(v - med) <= max(1e-9, 1e-3 * abs(med)))
+}
+
+# How far a sample's median sits from the cohort's, written the way that
+# reads. A percentage is the natural unit for an ordinary difference, but it
+# runs away when the cohort median is near zero -- a sample at 5.6%
+# hemoglobin against a cohort median of 0.02 is "28100% high", which is
+# arithmetically right and useless to read. Past `fold_at` the same number
+# is reported as a multiple instead ("282x"), which is what anyone would
+# actually say out loud. The unit travels with each value, so a column
+# holding both stays unambiguous.
+#
+# Only the high side switches: percentages below the median are bounded at
+# -100% and stay readable all the way down, so "-99.7%" needs no help.
+#' @keywords internal
+#' @noRd
+.qc_vs_cohort <- function(v, med, fold_at = 10) {
+  vapply(v, function(x) {
+    if (!is.finite(x) || !is.finite(med) || med == 0) return("--")
+    r <- x / med
+    if (is.finite(r) && r >= fold_at) sprintf("%sx", format(signif(r, 3), trim = TRUE))
+    else sprintf("%+.1f%%", 100 * (x - med) / abs(med))
+  }, character(1), USE.NAMES = FALSE)
+}
+
+# The note shown under the violins when a metric has no usable cutoff
+# anywhere. Lives here rather than inline so the wording has one home, and
+# so it can be checked without rendering a report.
+#' @keywords internal
+#' @noRd
+.qc_flat_note <- function(flat_metrics, mad_multiplier, neighbor_grid = FALSE,
+                          modal_share = NA_real_, spacing = NA_real_) {
+  if (!length(flat_metrics)) return(NULL)
+  # Worded without pronouns so one metric and several read the same; only
+  # the verb has to agree.
+  note <- sprintf(
+    paste("%s %s no usable cutoff on any sample: the values vary so little",
+          "that median +/- %s * MAD collapses onto a single point. The",
+          "distribution is still plotted above, but ApplyQCFilters() does not",
+          "apply a cutoff that degenerate, and those rows are excluded from",
+          "the joint-survival and failure counts below."),
+    paste0("<code>", flat_metrics, "</code>", collapse = ", "),
+    if (length(flat_metrics) == 1) "has" else "have",
+    format(mad_multiplier))
+  if (isTRUE(neighbor_grid) && "neighbor_distance" %in% flat_metrics) {
+    note <- paste(note, sprintf(
+      paste("For <code>neighbor_distance</code> this is expected rather than a",
+            "problem with the data: %.0f%% of spots sit at one spacing (%.4g),",
+            "which is what a grid platform looks like -- Visium and Visium HD",
+            "place spots and bins on a fixed lattice, so every interior spot",
+            "has the same neighbour distance by construction. The values do",
+            "still rise at section edges and around tissue holes, where there",
+            "are fewer neighbours to measure to, but the Edge spots and Tissue",
+            "holes sections identify those directly and more reliably. The",
+            "metric earns its place on segmentation-based platforms (Xenium,",
+            "MERSCOPE, CosMx), where spacing genuinely varies and an",
+            "implausibly tight cluster means over-segmentation."),
+      100 * modal_share, spacing))
+  }
+  note
 }
 
 # ---- Internal helpers: spatial binning / QC-failure ----------------------
@@ -1764,26 +2455,341 @@ GenerateQCReport <- function(obj,
 # would show cells being dropped that filtering would actually keep.
 #' @keywords internal
 #' @noRd
-.qc_fail_counts <- function(spatial_df, cutoffs_df) {
-  if (is.null(spatial_df) || is.null(cutoffs_df)) return(NULL)
-  metrics <- intersect(unique(cutoffs_df$metric), colnames(spatial_df))
+.qc_fail_counts <- function(cell_df, cutoffs_df) {
+  if (is.null(cell_df) || is.null(cutoffs_df)) return(NULL)
+  metrics <- intersect(unique(cutoffs_df$metric), colnames(cell_df))
   if (!length(metrics)) return(NULL)
-  n_fail <- integer(nrow(spatial_df))
-  n_used <- 0L
+  n_fail     <- integer(nrow(cell_df))
+  per_metric <- list()
   for (m in metrics) {
-    v     <- suppressWarnings(as.numeric(spatial_df[[m]]))
+    v     <- suppressWarnings(as.numeric(cell_df[[m]]))
     cut_m <- cutoffs_df[cutoffs_df$metric == m, , drop = FALSE]
-    ix    <- match(spatial_df$sample, cut_m$sample)
+    ix    <- match(cell_df$sample, cut_m$sample)
     lo    <- cut_m$suggest_lo[ix]
     hi    <- cut_m$suggest_hi[ix]
-    usable <- is.finite(lo) & is.finite(hi) & hi > lo
+    # NOTE: this used to demand is.finite(lo) & is.finite(hi), which quietly
+    # discarded every one-sided cutoff -- i.e. exactly the four ATAC metrics
+    # atac_aware_cutoffs sets suggest_hi = Inf on. TSS enrichment and
+    # reads-in-peaks were therefore never counted as failures on any ATAC
+    # report, despite being the two metrics most worth counting there.
+    usable <- !is.na(lo) & !is.na(hi) & (is.finite(lo) | is.finite(hi)) & hi > lo
     if (!any(usable, na.rm = TRUE)) next
-    n_used <- n_used + 1L
-    fail   <- usable & is.finite(v) & (v < lo | v > hi)
-    n_fail <- n_fail + as.integer(fail %in% TRUE)
+    fail <- usable & is.finite(v) & (v < lo | v > hi)
+    fail <- fail %in% TRUE
+    per_metric[[m]] <- fail
+    n_fail <- n_fail + as.integer(fail)
   }
-  if (!n_used) return(NULL)
-  list(n_fail = n_fail, n_metrics = n_used)
+  if (!length(per_metric)) return(NULL)
+  list(n_fail = n_fail, n_metrics = length(per_metric),
+       metrics = names(per_metric), per_metric = per_metric)
+}
+
+# Cells surviving every usable cutoff at once, per sample. This is the number
+# ApplyQCFilters() will actually produce; cutoffs_df's pct_pass is one metric
+# at a time and is always optimistic by comparison.
+#' @keywords internal
+#' @noRd
+.qc_survival <- function(cell_df, fc) {
+  if (is.null(cell_df) || is.null(fc)) return(NULL)
+  pass <- fc$n_fail == 0L
+  tot  <- stats::aggregate(list(n_cells = pass),
+                           by = list(sample = cell_df$sample), FUN = length)
+  kept <- stats::aggregate(list(n_pass_all = pass),
+                           by = list(sample = cell_df$sample), FUN = sum)
+  out <- merge(tot, kept, by = "sample")
+  out$n_failing    <- out$n_cells - out$n_pass_all
+  out$pct_pass_all <- round(100 * out$n_pass_all / pmax(1, out$n_cells), 1)
+  out <- out[order(out$pct_pass_all), c("sample", "n_cells", "n_pass_all",
+                                        "n_failing", "pct_pass_all")]
+  rownames(out) <- NULL
+  out
+}
+
+# Which metric is doing the cutting. `n_only_this` is the part that decides
+# anything: a metric responsible for a large share of failures but for almost
+# none on its own is riding along with another metric, and relaxing it would
+# get nearly nothing back.
+#' @keywords internal
+#' @noRd
+.qc_waterfall <- function(fc, cell_df) {
+  if (is.null(fc) || !length(fc$per_metric)) return(NULL)
+  n_cells <- length(fc$n_fail)
+  out <- do.call(rbind, lapply(names(fc$per_metric), function(m) {
+    f <- fc$per_metric[[m]]
+    data.frame(metric       = m,
+               n_failing    = sum(f),
+               pct_of_cells = round(100 * sum(f) / max(1, n_cells), 2),
+               n_only_this  = sum(f & fc$n_fail == 1L),
+               stringsAsFactors = FALSE)
+  }))
+  out <- out[order(-out$n_failing), ]
+  rownames(out) <- NULL
+  out
+}
+
+# Samples whose own median sits far from the cohort's, in MADs of the
+# across-sample spread. Needs a cohort to compare against: below `min_samples`
+# the across-sample MAD is too unstable to call anything an outlier, and a
+# zero MAD (every sample identical) is not a scale at all.
+#' @keywords internal
+#' @noRd
+.qc_triage <- function(summary_df, metadata_cols, mad_multiplier = 3,
+                       min_samples = 4, rel_floor = 0.05) {
+  if (is.null(summary_df) || nrow(summary_df) < min_samples) return(NULL)
+  cols <- intersect(c("n_cells", paste0("median_", metadata_cols)),
+                    colnames(summary_df))
+  out <- do.call(rbind, lapply(cols, function(cl) {
+    v <- suppressWarnings(as.numeric(summary_df[[cl]]))
+    if (sum(is.finite(v)) < min_samples) return(NULL)
+    med <- stats::median(v, na.rm = TRUE)
+    m   <- stats::mad(v, na.rm = TRUE)
+    # mad() is exactly 0 whenever more than half the samples share the
+    # median -- which is not a rare corner, it is what a uniform cohort with
+    # one bad sample looks like (seven libraries at ~5000 cells and one at
+    # 50 gives mad = 0, and the one sample worth flagging becomes invisible).
+    # Fall back to the mean absolute deviation from the median, which is not
+    # robust and is therefore inflated BY the outlier -- conservative, which
+    # is what we want for a fallback.
+    if (!is.finite(m) || m <= 0) m <- mean(abs(v - med), na.rm = TRUE)
+    if (!is.finite(m) || m <= 0) return(NULL)
+    z   <- (v - med) / m
+    # Statistically unusual is not the same as worth walking over to look at.
+    # A tight cohort makes the across-sample MAD tiny, so a sample differing
+    # by one percent can sit 14 MADs out and the list fills with noise --
+    # which defeats the point of a short list. Require the difference to be
+    # at least `rel_floor` of the cohort median as well. A cohort median of
+    # zero (percent.hb on clean samples, say) leaves no floor, which is the
+    # right behaviour there: any non-zero value is worth seeing.
+    hit <- which(is.finite(z) & abs(z) > mad_multiplier &
+                   abs(v - med) >= rel_floor * abs(med))
+    if (!length(hit)) return(NULL)
+    data.frame(sample           = summary_df$sample[hit],
+               metric           = sub("^median_", "", cl),
+               value            = signif(v[hit], 4),
+               cohort_median    = signif(med, 4),
+               # Both a size and a rarity, because neither alone reads well.
+               # A tight cohort can put a sample hundreds of MADs out, which
+               # is true but says nothing about magnitude; vs_cohort says how
+               # different it actually is, and the MAD count says whether
+               # that difference is unusual for this cohort.
+               vs_cohort        = .qc_vs_cohort(v[hit], med),
+               mads_from_median = round(z[hit], 1),
+               direction        = ifelse(z[hit] > 0, "high", "low"),
+               stringsAsFactors = FALSE)
+  }))
+  if (is.null(out) || !nrow(out)) return(NULL)
+  out <- out[order(-abs(out$mads_from_median)), ]
+  rownames(out) <- NULL
+  out
+}
+
+# Per-cell share of counts held by that cell's own top `n` features
+# (scater's pct_counts_in_top_N). Works off the dgCMatrix slots directly:
+# column j's stored values are x[(p[j]+1):p[j+1]], so one split plus one
+# partial sort per cell covers the whole matrix without ever densifying it.
+# A partial sort is used because only the SUM of the top n is needed, not
+# their order. Returns NULL if the matrix can't be coerced to sparse.
+#' @keywords internal
+#' @noRd
+.qc_top_count_fraction <- function(counts, n = 20L) {
+  if (is.null(counts) || !ncol(counts)) return(NULL)
+  m <- tryCatch(methods::as(counts, "dgCMatrix"), error = function(e) NULL)
+  if (is.null(m)) return(NULL)
+  n   <- max(1L, as.integer(n))
+  len <- diff(m@p)
+  out <- rep(NA_real_, ncol(m))
+  if (!any(len > 0)) return(out)
+  sp  <- split(m@x, rep.int(seq_along(len), len))
+  tot <- vapply(sp, sum, numeric(1))
+  top <- vapply(sp, function(v) {
+    if (length(v) <= n) sum(v) else -sum(sort.int(-v, partial = n)[seq_len(n)])
+  }, numeric(1))
+  res <- ifelse(tot > 0, 100 * top / tot, NA_real_)
+  out[len > 0] <- res
+  out
+}
+
+# Distance from each cell to its k-th nearest neighbour, computed per image
+# so cells are never matched across sections that happen to share a
+# coordinate frame. Both tails matter: implausibly small spacing is
+# over-segmentation, large spacing is a tear or a detached edge.
+#' @keywords internal
+#' @noRd
+.qc_neighbor_distance <- function(spatial_df, k = 6L) {
+  if (is.null(spatial_df) || !nrow(spatial_df)) return(NULL)
+  if (!requireNamespace("RANN", quietly = TRUE)) return(NULL)
+  out <- rep(NA_real_, nrow(spatial_df))
+  grp <- paste(spatial_df$sample, spatial_df$image, sep = "\r")
+  for (idx in split(seq_len(nrow(spatial_df)), grp)) {
+    xy <- as.matrix(spatial_df[idx, c("x", "y"), drop = FALSE])
+    ok <- stats::complete.cases(xy)
+    if (sum(ok) < 3) next
+    # k + 1 because nn2 returns the point itself as its own first neighbour.
+    k_use <- min(as.integer(k), sum(ok) - 1L)
+    d <- tryCatch(RANN::nn2(xy[ok, , drop = FALSE], k = k_use + 1L)$nn.dists,
+                  error = function(e) NULL)
+    if (is.null(d)) next
+    out[idx[ok]] <- d[, ncol(d)]
+  }
+  out
+}
+
+# How far the panel sits above the platform's own noise floor, per sample.
+# percent.blank says how much of a cell is noise; it cannot say whether a
+# given gene is measurable. The floor is the 95th percentile of the blank
+# probes' own mean counts per cell -- a real gene below it is not
+# distinguishable from a negative control in this section, yet still goes
+# through normalization and clustering as though it were signal.
+#' @keywords internal
+#' @noRd
+.qc_blank_lod <- function(samples, blank_re) {
+  out <- do.call(rbind, lapply(samples, function(s) {
+    if (is.null(s$counts) || !nrow(s$counts) || !ncol(s$counts)) return(NULL)
+    rows <- grep(blank_re, rownames(s$counts), ignore.case = TRUE)
+    if (!length(rows) || length(rows) >= nrow(s$counts)) return(NULL)
+    blank_mean <- Matrix::rowMeans(s$counts[rows, , drop = FALSE])
+    gene_mean  <- Matrix::rowMeans(s$counts[-rows, , drop = FALSE])
+    if (!length(gene_mean)) return(NULL)
+    floor_v <- stats::quantile(blank_mean, 0.95, na.rm = TRUE, names = FALSE)
+    below   <- gene_mean < floor_v
+    data.frame(
+      sample                = s$name,
+      n_blank_probes        = length(rows),
+      n_genes               = length(gene_mean),
+      mean_per_blank        = signif(mean(blank_mean, na.rm = TRUE), 3),
+      mean_per_gene         = signif(mean(gene_mean, na.rm = TRUE), 3),
+      signal_to_noise       = signif(mean(gene_mean, na.rm = TRUE) /
+                                       max(mean(blank_mean, na.rm = TRUE),
+                                           .Machine$double.eps), 3),
+      blank_floor           = signif(floor_v, 3),
+      n_genes_below_floor   = sum(below, na.rm = TRUE),
+      pct_genes_below_floor = round(100 * mean(below, na.rm = TRUE), 1),
+      stringsAsFactors = FALSE, row.names = NULL)
+  }))
+  if (is.null(out) || !nrow(out)) return(NULL)
+  out <- out[order(-out$pct_genes_below_floor), ]
+  rownames(out) <- NULL
+  out
+}
+
+# The genes themselves, for the sections where any fall below the floor.
+# Capped, because a badly performing panel can put hundreds here and the
+# point is to name the worst, not to print the panel.
+#' @keywords internal
+#' @noRd
+.qc_blank_lod_genes <- function(samples, blank_re, max_genes = 15L) {
+  out <- do.call(rbind, lapply(samples, function(s) {
+    if (is.null(s$counts) || !nrow(s$counts) || !ncol(s$counts)) return(NULL)
+    rows <- grep(blank_re, rownames(s$counts), ignore.case = TRUE)
+    if (!length(rows) || length(rows) >= nrow(s$counts)) return(NULL)
+    blank_mean <- Matrix::rowMeans(s$counts[rows, , drop = FALSE])
+    gene_mean  <- Matrix::rowMeans(s$counts[-rows, , drop = FALSE])
+    floor_v <- stats::quantile(blank_mean, 0.95, na.rm = TRUE, names = FALSE)
+    below   <- which(gene_mean < floor_v)
+    if (!length(below)) return(NULL)
+    ord <- below[order(gene_mean[below])][seq_len(min(max_genes, length(below)))]
+    data.frame(sample = s$name, gene = names(gene_mean)[ord],
+               mean_per_cell = signif(as.numeric(gene_mean[ord]), 3),
+               blank_floor   = signif(floor_v, 3),
+               stringsAsFactors = FALSE, row.names = NULL)
+  }))
+  if (is.null(out) || !nrow(out)) return(NULL)
+  out
+}
+
+# How much of the shared peak set each ATAC sample actually supports.
+# CreateATACObjects() builds one combined peak set for every sample, so a
+# per-sample peak COUNT is constant and meaningless; the share of that set a
+# sample has any evidence for is not, and it falls with sequencing depth and
+# library complexity. Counted off the sparse matrix's row indices rather than
+# `counts > 0`, which would materialise a logical matrix the size of the data.
+#' @keywords internal
+#' @noRd
+.qc_peak_support <- function(samples, min_frac = 0.01) {
+  out <- do.call(rbind, lapply(samples, function(s) {
+    if (!isTRUE(s$is_atac) || is.null(s$counts) || !nrow(s$counts) ||
+        !ncol(s$counts)) return(NULL)
+    m <- tryCatch(methods::as(s$counts, "dgCMatrix"), error = function(e) NULL)
+    cells_per_peak <- if (!is.null(m)) {
+      tabulate(m@i + 1L, nbins = nrow(m))
+    } else {
+      as.integer(Matrix::rowSums(s$counts > 0))
+    }
+    nc  <- ncol(s$counts)
+    thr <- max(1L, ceiling(min_frac * nc))
+    data.frame(
+      sample                = s$name,
+      n_cells               = nc,
+      n_peaks_in_set        = nrow(s$counts),
+      n_peaks_detected      = sum(cells_per_peak > 0L),
+      pct_peaks_detected    = round(100 * mean(cells_per_peak > 0L), 1),
+      n_peaks_in_1pct_cells = sum(cells_per_peak >= thr),
+      pct_peaks_in_1pct_cells = round(100 * mean(cells_per_peak >= thr), 1),
+      stringsAsFactors = FALSE, row.names = NULL)
+  }))
+  if (is.null(out) || !nrow(out)) return(NULL)
+  out <- out[order(out$pct_peaks_detected), ]
+  rownames(out) <- NULL
+  out
+}
+
+# How evenly a metric is spread across a section, from the tile medians
+# .qc_spatial_bins() already computed. Dispersion is IQR/median, which is
+# scale-free so sections of different depth stay comparable; `pct_weak_tiles`
+# is the share of tiles below half the section's own tile median, which is
+# what a dim quadrant or a dropped imaging field looks like numerically.
+#' @keywords internal
+#' @noRd
+.qc_spatial_uniformity <- function(spatial_bins, weak_frac = 0.5,
+                                   min_tiles = 10L) {
+  if (is.null(spatial_bins) || !nrow(spatial_bins)) return(NULL)
+  key <- paste(spatial_bins$sample, spatial_bins$image,
+               spatial_bins$metric, sep = "\r")
+  out <- do.call(rbind, lapply(split(seq_len(nrow(spatial_bins)), key), function(idx) {
+    d <- spatial_bins[idx, , drop = FALSE]
+    v <- d$value[is.finite(d$value)]
+    if (length(v) < min_tiles) return(NULL)
+    med <- stats::median(v)
+    if (!is.finite(med) || med <= 0) return(NULL)
+    qs <- stats::quantile(v, c(0.25, 0.75), names = FALSE)
+    data.frame(sample = d$sample[1], image = d$image[1], metric = d$metric[1],
+               n_tiles = length(v),
+               tile_median = signif(med, 4),
+               dispersion = round((qs[2] - qs[1]) / med, 3),
+               pct_weak_tiles = round(100 * mean(v < weak_frac * med), 1),
+               stringsAsFactors = FALSE, row.names = NULL)
+  }))
+  if (is.null(out) || !nrow(out)) return(NULL)
+  out <- out[order(-out$pct_weak_tiles, -out$dispersion), ]
+  rownames(out) <- NULL
+  out
+}
+
+# Per-cell RNA against ATAC, for objects carrying both assays on the same
+# cells. No single-assay metric can see this failure: a cell with healthy RNA
+# and almost no ATAC passes every RNA cutoff and every ATAC cutoff computed
+# over the cells that have ATAC at all. Returns NULL unless both columns are
+# genuinely present on the same sample.
+#' @keywords internal
+#' @noRd
+.qc_multiome_frame <- function(samples, gene_assays, atac_assays) {
+  if (!length(gene_assays) || !length(atac_assays)) return(NULL)
+  out <- do.call(rbind, lapply(samples, function(s) {
+    if (isTRUE(s$is_atac)) return(NULL)
+    if (is.null(s$atac_assay) || is.na(s$atac_assay)) return(NULL)
+    rna_col  <- paste0("nCount_", s$gene_assay)
+    atac_col <- paste0("nCount_", s$atac_assay)
+    if (!all(c(rna_col, atac_col) %in% colnames(s$md))) return(NULL)
+    r <- suppressWarnings(as.numeric(s$md[[rna_col]]))
+    a <- suppressWarnings(as.numeric(s$md[[atac_col]]))
+    ok <- is.finite(r) & is.finite(a) & (r > 0 | a > 0)
+    if (!any(ok)) return(NULL)
+    data.frame(sample = s$name, rna = r[ok], atac = a[ok],
+               rna_label = rna_col, atac_label = atac_col,
+               stringsAsFactors = FALSE, row.names = NULL)
+  }))
+  if (is.null(out) || !nrow(out)) return(NULL)
+  out
 }
 
 # ---- Internal helpers: edge / hole sections ------------------------------
