@@ -550,3 +550,110 @@ test_that(".qc_multiome_frame returns NULL unless both assays are really there",
                        gene_assay = "RNA", atac_assay = "ATAC"))
   expect_null(.qc_multiome_frame(claimed, "RNA", "ATAC"))
 })
+
+# ---- Section tags on the spatial maps -----------------------------------
+
+# Fixture: slides carrying several serial sections each, laid out as
+# horizontal strips stacked vertically -- the layout SplitSections() leaves
+# behind, and the one the maps could not previously identify.
+.sec_fixture <- function(img, secs, n = 40) {
+  do.call(rbind, lapply(seq_along(secs), function(j) {
+    data.frame(image = img, sample = "obj", qc_section = secs[j],
+               x = seq(0, 100, length.out = n),
+               y = j * 200 + seq(0, 50, length.out = n),
+               stringsAsFactors = FALSE)
+  }))
+}
+
+test_that(".qc_section_labels tags each section and strips the panel's own name", {
+  df <- rbind(.sec_fixture("M303agedfemale1", paste0("M303agedfemale1_sec", 1:5)),
+              .sec_fixture("M303agedfemale2", paste0("M303agedfemale2_sec", 1:4)))
+  lab <- .qc_section_labels(df, "image")
+
+  expect_identical(nrow(lab), 9L)
+  expect_identical(sort(lab$label[lab$facet == "M303agedfemale1"]),
+                   paste0("sec", 1:5))
+  # Every tag sits at the top of its own section and within its x-span, so
+  # it lands in the gap above the tissue rather than on top of it.
+  for (i in seq_len(nrow(lab))) {
+    d <- df[df$image == lab$facet[i] & df$qc_section == lab$section[i], ]
+    expect_identical(lab$y[i], max(d$y))
+    expect_true(lab$x[i] >= min(d$x) && lab$x[i] <= max(d$x))
+  }
+})
+
+test_that(".qc_section_labels stays silent when the strip title already names it", {
+  # One section per image: Xenium, Visium, most CosMx. A tag here would
+  # just repeat the facet title, so these reports must be unchanged.
+  one <- rbind(.sec_fixture("xen_A", "xen_A"), .sec_fixture("xen_B", "xen_B"))
+  expect_null(.qc_section_labels(one, "image"))
+  # Mixed: only the slide holding several sections is tagged.
+  mix <- rbind(.sec_fixture("slideA", paste0("slideA_s", 1:3)),
+               .sec_fixture("solo", "solo"))
+  m <- .qc_section_labels(mix, "image")
+  expect_identical(nrow(m), 3L)
+  expect_true(all(m$facet == "slideA"))
+  expect_identical(m$label, paste0("s", 1:3))
+})
+
+test_that(".qc_section_labels declines the degenerate inputs", {
+  df <- .sec_fixture("s", paste0("s_", 1:3))
+  expect_null(.qc_section_labels(NULL, "image"))
+  expect_null(.qc_section_labels(df[0, ], "image"))
+  expect_null(.qc_section_labels(df[, c("image", "sample", "x", "y")], "image"))
+  # Past the crowding cap the tags overlap each other, so none are drawn.
+  big <- .sec_fixture("slideZ", sprintf("slideZ_s%02d", 1:25), n = 4)
+  expect_null(.qc_section_labels(big, "image"))
+})
+
+test_that(".qc_section_short keeps the part that carries meaning", {
+  # The facet's own name goes, separator and all.
+  expect_identical(.qc_section_short(paste0("M303a_sec", 1:3), "M303a"),
+                   paste0("sec", 1:3))
+  # No facet prefix: fall back to the shared prefix, but trimmed to its last
+  # separator, so these stay "rep1".."rep3" rather than a bare "1".."3".
+  expect_identical(.qc_section_short(paste0("brainA_rep", 1:3), "slide1"),
+                   paste0("rep", 1:3))
+  # Nothing shared: the names are already as short as they can honestly be.
+  expect_identical(.qc_section_short(c("alpha", "beta"), "s"),
+                   c("alpha", "beta"))
+  # Stripping that would collide must not happen.
+  expect_identical(.qc_section_short(c("s_a", "s_a_b"), "zzz"),
+                   c("s_a", "s_a_b"))
+})
+
+test_that(".qc_section_label_layer draws only facets the map is drawing", {
+  skip_if_not_installed("ggplot2")
+  df <- rbind(.sec_fixture("slideA", paste0("slideA_s", 1:3)),
+              .sec_fixture("slideB", paste0("slideB_s", 1:2)))
+  lab <- .qc_section_labels(df, "image")
+
+  full <- .qc_section_label_layer(lab, "image", "image", df)
+  expect_s3_class(full, "Layer")
+  expect_identical(nrow(full$data), 5L)
+  # A metric with no data on slideB must not resurrect an empty panel.
+  part <- .qc_section_label_layer(lab, "image", "image",
+                                  df[df$image == "slideA", ])
+  expect_identical(nrow(part$data), 3L)
+  # The map facets by something else than the tags were built for.
+  expect_null(.qc_section_label_layer(lab, "sample", "image", df))
+  expect_null(.qc_section_label_layer(NULL, "image", "image", df))
+})
+
+test_that(".qc_layer_map accepts section tags without disturbing the rings", {
+  skip_if_not_installed("ggplot2")
+  df <- rbind(.sec_fixture("slideA", paste0("slideA_s", 1:3)),
+              .sec_fixture("slideB", paste0("slideB_s", 1:2)))
+  df$qc_fold_layer <- 0L
+  df$qc_fold_layer[df$qc_section == "slideA_s2"] <- 1L
+  lab <- .qc_section_labels(df, "image")
+
+  bare <- .qc_layer_map(df, "qc_fold_layer", "Fold layer")
+  tagged <- .qc_layer_map(df, "qc_fold_layer", "Fold layer",
+                          labels = lab, label_facet = "image")
+  expect_s3_class(bare, "ggplot")
+  expect_s3_class(tagged, "ggplot")
+  # One extra layer, and the ring layer is untouched.
+  expect_identical(length(tagged$layers), length(bare$layers) + 1L)
+  expect_identical(nrow(tagged$layers[[2]]$data), 5L)
+})

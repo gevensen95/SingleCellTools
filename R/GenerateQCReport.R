@@ -274,6 +274,11 @@
 #'   \code{\link{detect_fov_edges}} (0 = interior, 1 = outermost ring,
 #'   2 = next ring, ...). Default \code{"edge_layer"}, that function's
 #'   default \code{label_col}. \code{NULL} skips the section.
+#' @param fold_col Metadata column holding fold labels, as written by
+#'   \code{\link{detect_tissue_folds}} (0 = single thickness, 1 = fold
+#'   core, 2 = margin). Default \code{"fold_layer"}. \code{NULL} skips the
+#'   section. Folded spots join the edge and hole spots in the
+#'   survive-every-filter table.
 #' @param hole_col Metadata column holding hole rings, as written by
 #'   \code{\link{detect_tissue_holes}} (0 = not next to a hole, 1 = ring
 #'   bordering a hole, ...). Default \code{"hole_layer"}. \code{NULL} skips
@@ -341,8 +346,13 @@
 #'   label. Grouping by image there measures across the gap between
 #'   sections, so a cell at a section edge finds a neighbour in the next
 #'   section and reads as interior, blunting the signal the metric is for.
-#'   Only \code{neighbor_distance} is affected; every other metric is
-#'   computed from a single cell's own counts.
+#'   It also names the sections on the spatial maps: where a panel holds
+#'   more than one, each piece gets a small tag above it carrying the part
+#'   of its name the panel title doesn't already show, so a flagged section
+#'   in the figure can be matched to its row in the tables. Panels holding
+#'   one section are left alone, since the strip title already names them.
+#'   No other metric is affected; the rest are computed from a single
+#'   cell's own counts.
 #' @param spatial_max_cols Maximum number of spatial-QC panels per row.
 #'   Default 3 — caps facet density to keep panels wide enough that the
 #'   FOV/sample names aren't truncated.
@@ -378,6 +388,7 @@ GenerateQCReport <- function(obj,
                              doublet_col      = "doublet_finder",
                              edge_col         = "edge_layer",
                              hole_col         = "hole_layer",
+                             fold_col         = "fold_layer",
                              top_n_genes      = 20,
                              mad_multiplier   = 3,
                              atac_aware_cutoffs = TRUE,
@@ -1010,9 +1021,12 @@ GenerateQCReport <- function(obj,
   # flagged, 1 = first ring, 2 = second ring, ...
   edge_summary <- .qc_layer_summary(samples, edge_col, "edge")
   hole_summary <- .qc_layer_summary(samples, hole_col, "hole")
-  keep_summary <- .qc_keep_summary(samples, edge_col, hole_col)
+  fold_summary <- .qc_layer_summary(samples, fold_col, "fold")
+  keep_summary <- .qc_keep_summary(samples, edge_col, hole_col, fold_col)
   edge_msg <- if (is.null(edge_col)) "Skipped (edge_col = NULL)." else
     sprintf("No '%s' column in any sample. Run detect_fov_edges() to add it (or set edge_col).", edge_col)
+  fold_msg <- if (is.null(fold_col)) "Skipped (fold_col = NULL)." else
+    sprintf("No %s column in any sample. Run detect_tissue_folds() to add it (or set fold_col).", fold_col)
   hole_msg <- if (is.null(hole_col)) "Skipped (hole_col = NULL)." else
     sprintf("No '%s' column in any sample. Run detect_tissue_holes() to add it (or set hole_col).", hole_col)
 
@@ -1074,7 +1088,8 @@ GenerateQCReport <- function(obj,
         }
         # Edge/hole rings under fixed names (NA when the sample lacks the
         # column) so rbind() across samples always sees the same columns.
-        for (lc in list(c("qc_edge_layer", edge_col), c("qc_hole_layer", hole_col))) {
+        for (lc in list(c("qc_edge_layer", edge_col), c("qc_hole_layer", hole_col),
+                        c("qc_fold_layer", fold_col))) {
           has <- length(lc) == 2 && lc[2] %in% colnames(s$md)
           coords[[lc[1]]] <- if (has) suppressWarnings(as.integer(s$md[coords$cell, lc[2]])) else NA_integer_
         }
@@ -1373,9 +1388,13 @@ GenerateQCReport <- function(obj,
   spatial_ncol        <- 1L
   spatial_fig_h       <- 6
   spatial_strip_size  <- 11
+  spatial_facet_var   <- NA_character_
+  section_labels      <- NULL
+  section_label_size  <- 2.4
   fig_w               <- 9   # matches the chunk-level fig.width default
   if (!is.null(spatial_df)) {
     facet_var <- if (length(unique(spatial_df$image)) > 1) "image" else "sample"
+    spatial_facet_var <- facet_var
     n_facets  <- length(unique(spatial_df[[facet_var]]))
     spatial_ncol       <- min(spatial_max_cols, max(1L, n_facets))
     spatial_nrow       <- ceiling(n_facets / spatial_ncol)
@@ -1396,6 +1415,14 @@ GenerateQCReport <- function(obj,
     }
     # Font size: 1 col -> 14pt; each extra col drops 2pt; floor at 7pt.
     spatial_strip_size <- max(7, 16 - 2 * spatial_ncol)
+    # Tags naming the individual sections inside a panel. NULL unless some
+    # panel holds more than one, so single-section platforms are unchanged.
+    section_labels     <- .qc_section_labels(spatial_df, facet_var)
+    section_label_size <- max(1.7, 0.22 * spatial_strip_size)
+    if (!is.null(section_labels)) {
+      message("--- Labelling ", nrow(section_labels), " section(s) inside ",
+              length(unique(section_labels$facet)), " ", facet_var, " panel(s) ---")
+    }
   }
 
   # ---- Binned spatial maps and QC-failure map ----------------------------
@@ -1435,10 +1462,16 @@ GenerateQCReport <- function(obj,
     rownames(fail_summary) <- NULL
   }
 
+  .lmap <- function(col, legend)
+    .qc_layer_map(spatial_df, col, legend, spatial_ncol, spatial_strip_size,
+                  labels = section_labels, label_facet = spatial_facet_var,
+                  label_size = section_label_size)
   edge_map <- if (!is.null(edge_summary) && !is.null(spatial_df))
-    .qc_layer_map(spatial_df, "qc_edge_layer", "Edge ring", spatial_ncol, spatial_strip_size)
+    .lmap("qc_edge_layer", "Edge ring")
   hole_map <- if (!is.null(hole_summary) && !is.null(spatial_df))
-    .qc_layer_map(spatial_df, "qc_hole_layer", "Hole ring", spatial_ncol, spatial_strip_size)
+    .lmap("qc_hole_layer", "Hole ring")
+  fold_map <- if (!is.null(fold_summary) && !is.null(spatial_df))
+    .lmap("qc_fold_layer", "Fold layer")
 
   # ---- Report chrome: modality, version, timestamp -----------------------
   # Small facts the report prints in its header strip and KPI row. Computed
@@ -1483,6 +1516,10 @@ GenerateQCReport <- function(obj,
     doublet_summary    = doublet_summary,
     edge_summary       = edge_summary,
     hole_summary       = hole_summary,
+    fold_summary       = fold_summary,
+    fold_msg           = fold_msg,
+    fold_col           = fold_col,
+    fold_map           = fold_map,
     keep_summary       = keep_summary,
     edge_msg           = edge_msg,
     hole_msg           = hole_msg,
@@ -1498,6 +1535,9 @@ GenerateQCReport <- function(obj,
     fail_metrics       = fail_metrics,
     fail_summary       = fail_summary,
     spatial_strip_size = spatial_strip_size,
+    section_labels     = section_labels,
+    section_label_facet = spatial_facet_var,
+    section_label_size = section_label_size,
     survival_df        = survival_df,
     waterfall_df       = waterfall_df,
     triage_df          = triage_df,
@@ -1667,6 +1707,23 @@ GenerateQCReport <- function(obj,
     "# A section with nothing to show says so in a muted dashed panel, rather",
     "# than as bare console output that reads like a failed render.",
     "skipnote <- function(msg) cat(sprintf('<div class=\"qc-skip\">%s</div>', esc(msg)))",
+    "# Tags naming the individual sections inside a panel. NULL unless the",
+    "# report found a panel holding more than one section, so single-section",
+    "# platforms draw exactly what they drew before.",
+    "section_tags <- function(b, df, facet_var) {",
+    "  lab <- b$section_labels",
+    "  if (is.null(lab) || !nrow(lab)) return(NULL)",
+    "  if (is.na(b$section_label_facet) ||",
+    "      !identical(b$section_label_facet, facet_var)) return(NULL)",
+    "  lab <- lab[lab$facet %in% unique(as.character(df[[facet_var]])), , drop = FALSE]",
+    "  if (!nrow(lab)) return(NULL)",
+    "  lab[[facet_var]] <- lab$facet",
+    "  ggplot2::geom_text(data = lab,",
+    "                     mapping = ggplot2::aes(x = .data[['x']], y = .data[['y']],",
+    "                                            label = .data[['label']]),",
+    "                     inherit.aes = FALSE, vjust = -0.9,",
+    "                     size = b$section_label_size, colour = 'grey25')",
+    "}",
     "# One spatial map, for one metric. Shared by the per-metric chunks the",
     "# Spatial QC section generates.",
     "spatial_map <- function(b, metric) {",
@@ -1695,10 +1752,11 @@ GenerateQCReport <- function(obj,
     "  p <- ggplot2::ggplot(df, ggplot2::aes(x = x, y = y,",
     "                                        color = .data[['qc_value']])) +",
     "    ggplot2::geom_point(size = 0.3) +",
+    "    section_tags(b, df, facet_var) +",
     "    ggplot2::facet_wrap(stats::as.formula(paste('~', facet_var)),",
     "                        scales = 'free', ncol = b$spatial_ncol) +",
     "    ggplot2::scale_x_continuous(expand = ggplot2::expansion(mult = 0.02)) +",
-    "    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = 0.02)) +",
+    "    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.02, 0.08))) +",
     "    (if (use_log) ggplot2::scale_color_viridis_c(trans = 'log10')",
     "     else ggplot2::scale_color_viridis_c()) +",
     "    ggplot2::theme_void() +",
@@ -1727,8 +1785,10 @@ GenerateQCReport <- function(obj,
     "  p <- ggplot2::ggplot(df, ggplot2::aes(x = x, y = y,",
     "                                        fill = .data[['qc_value']])) +",
     "    ggplot2::geom_tile(ggplot2::aes(width = w, height = w)) +",
+    "    section_tags(b, df, facet_var) +",
     "    ggplot2::facet_wrap(stats::as.formula(paste('~', facet_var)),",
     "                        scales = 'free', ncol = b$spatial_ncol) +",
+    "    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.05, 0.11))) +",
     "    (if (use_log) ggplot2::scale_fill_viridis_c(trans = 'log10')",
     "     else ggplot2::scale_fill_viridis_c()) +",
     "    ggplot2::theme_void() +",
@@ -1753,8 +1813,10 @@ GenerateQCReport <- function(obj,
     "  p <- ggplot2::ggplot(mapping = ggplot2::aes(x = x, y = y)) +",
     "    ggplot2::geom_point(data = ok, colour = '#d7dae0', size = 0.25) +",
     "    ggplot2::geom_point(data = bad, colour = '#c0392b', size = 0.45) +",
+    "    section_tags(b, df, facet_var) +",
     "    ggplot2::facet_wrap(stats::as.formula(paste('~', facet_var)),",
     "                        scales = 'free', ncol = b$spatial_ncol) +",
+    "    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.05, 0.11))) +",
     "    ggplot2::theme_void() +",
     "    ggplot2::theme(aspect.ratio = 1,",
     "                   strip.text = ggplot2::element_text(size = b$spatial_strip_size)) +",
@@ -2137,10 +2199,37 @@ GenerateQCReport <- function(obj,
     "if (!is.null(b$hole_map)) print(b$hole_map)",
     "```",
     "",
+    "## Tissue folds",
+    "",
+    paste("Where the section folded over on itself, from",
+          "`detect_tissue_folds()`: 0 = single thickness, 1 = fold core,",
+          "2 = the margin where it tapers back. Found by how much tissue",
+          "sits in each neighbourhood -- summed cell volume over area, an",
+          "apparent thickness -- which roughly doubles in a fold.",
+          "Deliberately not cell density, which cannot tell a fold from a",
+          "genuinely dense region: dense anatomy is many *small* cells, so",
+          "the tissue present is unchanged. Every call is a candidate",
+          "rather than a verdict -- map `fold_ratio` and look before",
+          "trusting one."),
+    "",
+    "```{r folds, results='asis'}",
+    "if (is.null(b$fold_summary)) {",
+    "  skipnote(b$fold_msg)",
+    "} else {",
+    "  kable_html(b$fold_summary)",
+    "}",
+    "```",
+    "",
+    sprintf("```{r folds_map, fig.height=%.1f}", spatial_fig_h),
+    "if (!is.null(b$fold_map)) print(b$fold_map)",
+    "```",
+    "",
     "```{r keep, results='asis'}",
     "if (!is.null(b$keep_summary)) {",
-    "  cat(sprintf('<p><b>Spots kept if both filters are applied</b> (%s == 0 and %s == 0)</p>',",
-    "              esc(b$edge_col), esc(b$hole_col)))",
+    "  cols <- Filter(Negate(is.null), list(b$edge_col, b$hole_col, b$fold_col))",
+    "  cat(sprintf('<p><b>Spots kept if every spatial filter is applied</b> (%s)</p>',",
+    "              paste(sprintf('%s == 0', vapply(cols, esc, character(1))),",
+    "                    collapse = ' and ')))",
     "  kable_html(b$keep_summary)",
     "}",
     "```",
@@ -2347,6 +2436,108 @@ GenerateQCReport <- function(obj,
     return(list(labels = same, dropped = ""))
   }
   list(labels = stats::setNames(short, x), dropped = pre)
+}
+
+# Short tag for one section, given the facet it is drawn in.
+#
+# First choice is to drop the facet's own name, because the strip title
+# already carries it: inside a panel titled M303agedfemale1, the string
+# "M303agedfemale1_sec3" says nothing that "sec3" does not. Falls back to
+# whatever prefix the sections share, then to the names themselves. Unlike
+# .qc_short_labels() this accepts one-character results ("1".."5"), since a
+# tag sits next to the tissue it names rather than alone on an axis.
+#' @keywords internal
+#' @noRd
+.qc_section_short <- function(sections, facet) {
+  s <- as.character(sections)
+  facet <- as.character(facet)[1]
+  if (!is.na(facet) && nchar(facet) > 0L && all(startsWith(s, facet))) {
+    cand <- sub("^[._[:space:]-]+", "", substring(s, nchar(facet) + 1L))
+    if (!anyDuplicated(cand) && all(nchar(cand) > 0L)) return(cand)
+  }
+  pre <- .qc_common_prefix(s)
+  # Trim the shared prefix back to its last separator, so "brainA_rep1..3"
+  # becomes "rep1".."rep3" and not a bare "1".."3". Stripping every shared
+  # character maximises brevity and destroys meaning: a tag reading "3"
+  # beside a piece of tissue could be anything.
+  cut <- regexpr("[._[:space:]-][^._[:space:]-]*$", pre)
+  if (cut > 0L) pre <- substr(pre, 1L, cut)
+  if (nchar(pre) >= 3L) {
+    cand <- substring(s, nchar(pre) + 1L)
+    if (!anyDuplicated(cand) && all(nchar(cand) > 0L)) return(cand)
+  }
+  s
+}
+
+# Text tags naming the individual sections inside a spatial facet.
+#
+# The maps facet by image, and an image is a slide. One section per slide
+# and the strip title already names it; several serial sections on one
+# slide and the pieces are anonymous -- "the third one down" is not a
+# section ID, and the tables above the map are keyed by names the map
+# never shows. This returns one row per (facet, section) positioned just
+# above that section's bounding box, so the tag sits in the gap between
+# pieces and covers no cells.
+#
+# Returns NULL when no facet holds more than one section, which is every
+# one-section-per-image platform (Xenium, Visium, most CosMx) -- those
+# reports draw exactly what they drew before. Facets holding more sections
+# than `max_per_facet` are skipped too: at that density the tags overlap
+# each other and are worse than no tags at all.
+#' @keywords internal
+#' @noRd
+.qc_section_labels <- function(spatial_df, facet_var = "image",
+                               max_per_facet = 20L) {
+  if (is.null(spatial_df) || !nrow(spatial_df)) return(NULL)
+  if (!all(c("qc_section", "x", "y", facet_var) %in% colnames(spatial_df)))
+    return(NULL)
+  fv  <- as.character(spatial_df[[facet_var]])
+  sec <- as.character(spatial_df$qc_section)
+  ok  <- !is.na(fv) & !is.na(sec) &
+    is.finite(spatial_df$x) & is.finite(spatial_df$y)
+  if (!any(ok)) return(NULL)
+  fv <- fv[ok]; sec <- sec[ok]
+  xx <- spatial_df$x[ok]; yy <- spatial_df$y[ok]
+  idx <- split(seq_along(fv), paste(fv, sec, sep = "\r"))
+  out <- data.frame(
+    facet   = vapply(idx, function(i) fv[i[1]],  character(1), USE.NAMES = FALSE),
+    section = vapply(idx, function(i) sec[i[1]], character(1), USE.NAMES = FALSE),
+    x       = vapply(idx, function(i) stats::median(xx[i]), numeric(1), USE.NAMES = FALSE),
+    y       = vapply(idx, function(i) max(yy[i]),           numeric(1), USE.NAMES = FALSE),
+    stringsAsFactors = FALSE
+  )
+  n_per <- table(out$facet)
+  keep  <- names(n_per)[n_per > 1L & n_per <= max_per_facet]
+  out   <- out[out$facet %in% keep, , drop = FALSE]
+  if (!nrow(out)) return(NULL)
+  out$label <- out$section
+  for (f in unique(out$facet)) {
+    i <- which(out$facet == f)
+    out$label[i] <- .qc_section_short(out$section[i], f)
+  }
+  out <- out[order(out$facet, out$section), , drop = FALSE]
+  rownames(out) <- NULL
+  out
+}
+
+# The geom_text layer for those tags, or NULL. `df` is whatever frame the
+# map is drawing, so a facet missing from it (a metric with no tiles on one
+# slide, say) contributes no label and no empty panel.
+#' @keywords internal
+#' @noRd
+.qc_section_label_layer <- function(labels, label_facet, facet_var, df,
+                                    size = 2.4) {
+  if (is.null(labels) || !nrow(labels)) return(NULL)
+  if (is.na(label_facet) || !identical(label_facet, facet_var)) return(NULL)
+  lab <- labels[labels$facet %in% unique(as.character(df[[facet_var]])), ,
+                drop = FALSE]
+  if (!nrow(lab)) return(NULL)
+  lab[[facet_var]] <- lab$facet
+  ggplot2::geom_text(data = lab,
+                     mapping = ggplot2::aes(x = .data$x, y = .data$y,
+                                            label = .data$label),
+                     inherit.aes = FALSE, vjust = -0.9, size = size,
+                     colour = "grey25")
 }
 
 # Cutoff rows for a derived per-cell metric, in the same shape the main
@@ -2917,14 +3108,19 @@ GenerateQCReport <- function(obj,
 # Only samples that have both columns; NULL if none do.
 #' @keywords internal
 #' @noRd
-.qc_keep_summary <- function(samples, edge_col, hole_col) {
-  if (is.null(edge_col) || is.null(hole_col)) return(NULL)
+.qc_keep_summary <- function(samples, ...) {
+  # Variadic so a fourth artifact can be added without another argument:
+  # every ring column works the same way, and a spot survives only if it
+  # is clear of all of them. NULLs drop out, so passing an unset column
+  # is the same as not passing it.
+  cols <- unlist(list(...))
+  cols <- cols[!vapply(cols, is.null, logical(1))]
+  if (length(cols) < 2) return(NULL)
   out <- do.call(rbind, lapply(samples, function(s) {
-    if (!all(c(edge_col, hole_col) %in% colnames(s$md))) return(NULL)
-    e <- suppressWarnings(as.integer(s$md[[edge_col]]))
-    h <- suppressWarnings(as.integer(s$md[[hole_col]]))
-    n  <- length(e)
-    nk <- sum(e == 0 & h == 0, na.rm = TRUE)
+    if (!all(cols %in% colnames(s$md))) return(NULL)
+    rings <- lapply(cols, function(cl) suppressWarnings(as.integer(s$md[[cl]])))
+    n  <- length(rings[[1]])
+    nk <- sum(Reduce(`&`, lapply(rings, function(v) v == 0)), na.rm = TRUE)
     data.frame(sample = s$name, n_total = n, n_keep = nk,
                pct_keep = round(100 * nk / max(1, n), 2),
                stringsAsFactors = FALSE)
@@ -2939,7 +3135,9 @@ GenerateQCReport <- function(obj,
 # drawn on top. NULL if the column is all NA.
 #' @keywords internal
 #' @noRd
-.qc_layer_map <- function(spatial_df, col, legend, ncol = 3, strip_size = 11) {
+.qc_layer_map <- function(spatial_df, col, legend, ncol = 3, strip_size = 11,
+                          labels = NULL, label_facet = NA_character_,
+                          label_size = 2.4) {
   d <- spatial_df[!is.na(spatial_df[[col]]), , drop = FALSE]
   if (!nrow(d)) return(NULL)
   lv <- as.character(sort(unique(d[[col]])))
@@ -2954,8 +3152,12 @@ GenerateQCReport <- function(obj,
   facet_var <- if (length(unique(d$image)) > 1) "image" else "sample"
   ggplot2::ggplot(d, ggplot2::aes(x = .data$x, y = .data$y, colour = .data$ring)) +
     ggplot2::geom_point(size = 0.3) +
+    .qc_section_label_layer(labels, label_facet, facet_var, d, label_size) +
     ggplot2::facet_wrap(stats::as.formula(paste("~", facet_var)),
                         scales = "free", ncol = ncol) +
+    # Headroom at the top of each panel for the section tags. Harmless
+    # when there are none; without it the top tag is clipped.
+    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.05, 0.11))) +
     ggplot2::scale_colour_manual(values = pal, drop = FALSE) +
     ggplot2::guides(colour = ggplot2::guide_legend(override.aes = list(size = 3))) +
     ggplot2::theme_void() +

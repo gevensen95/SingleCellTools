@@ -38,6 +38,42 @@
   rather than writing a column of zeros. Re-running is safe: an existing
   column is left alone unless `overwrite = TRUE`.
 
+- `detect_tissue_folds()` finds tissue folds and the cells inside them,
+  joining `detect_fov_edges()` and `detect_tissue_holes()` with the same
+  output shape: `fold_layer` (0 single thickness, 1 fold core, 2 the margin
+  where it tapers back), plus a continuous `fold_ratio`.
+
+  A fold puts two layers of tissue where there should be one, so it is
+  found by estimating how much tissue is actually in each neighbourhood —
+  the summed volume of the neighbouring cells over the area they occupy,
+  which has units of length and is an apparent thickness. A fold roughly
+  doubles it. **Deliberately not cell density**, which cannot tell a fold
+  from genuinely dense anatomy: a granule layer or packed grey matter is
+  many *small* cells, so areal density is high but the tissue present is
+  unremarkable. On synthetic sections a planted fold reads 2.01× while a
+  region of equal areal density made of half-sized cells reads 1.08× and is
+  correctly left alone — though a density-based detector would have flagged
+  it.
+
+  The statistic also survives either way segmentation resolves a fold,
+  which isn't knowable in advance: if the two layers come back as separate
+  cells, density doubles and per-cell volume is normal; if segmentation
+  merges across z, density is normal and volume doubles. Their product
+  doubles either way. Measured across 36 real MERSCOPE sections, apparent
+  thickness varied by only 7.5% section to section and was uncorrelated
+  with sequencing depth (rho -0.13), so a fold's ~100% local deviation
+  stands well clear of the baseline.
+
+  Needs a per-cell volume, so segmentation-based platforms only (Xenium,
+  MERSCOPE, CosMx) — Visium and Visium HD have fixed-size spots and the
+  function says so rather than returning zeros that look like a clean
+  result. Neighbourhoods and the normalising median are taken within one
+  section (`section_col`, default `"section_id"`), never across the gap
+  between serial sections on a slide. **Every call is a candidate, not a
+  verdict**: the threshold is relative with no ground truth behind it, and
+  a tight cluster of genuinely large cells will trip it, which is why
+  `fold_ratio` is written alongside the label — map it and look.
+
 - `SplitSections()` splits each spatial FOV into its separate tissue
   sections (for slides with several serial sections per region). Pieces are
   found by DBSCAN on cell centroids with a density-adaptive radius; debris
@@ -237,6 +273,25 @@
   healthy RNA and no ATAC passes every single-assay cutoff there is -- and
   the header reports "Multiome" rather than "RNA" or "ATAC", which also
   fixes the summary tile that reported a peak count as "Genes detected".
+
+- `GenerateQCReport()` names the individual sections on the spatial maps.
+  The maps facet by image, and an image is a slide: with several serial
+  sections on one slide the pieces were anonymous, so a fold or a dim
+  quadrant visible in the figure could not be matched to its row in the
+  tables above it — "the third one down" is not a section ID. Where a
+  panel holds more than one section, each piece now carries a small tag
+  above it, drawn just clear of the tissue so no cells are covered. The
+  tag shows only what the panel title doesn't already say, so
+  `M303agedfemale1_sec3` inside the `M303agedfemale1` panel reads `sec3`;
+  where the section names share some other prefix it is trimmed back to
+  its last separator, leaving `rep1`..`rep3` rather than a bare `1`..`3`.
+  Panels holding one section — Xenium, Visium, most CosMx — are drawn
+  exactly as before, as are panels holding more than 20, where the tags
+  would overlap each other. The sections come from `section_col`, so the
+  tags appear on anything `SplitSections()` has labelled. All four map
+  types get them together (per-cell metric, binned tile, QC-failed, and
+  the edge/hole/fold ring maps): a fold map with labels beside an
+  `nCount` map without them would be worse than neither.
 
 - `GenerateQCReport()` now uses the derived metrics already on the object
   instead of recomputing them. Any of `log10GenesPerUMI`,

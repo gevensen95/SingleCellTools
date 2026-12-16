@@ -392,6 +392,8 @@ edge spots — <code>EdgeDetectionVisium()</code></a></li>
 FOV edges — <code>detect_fov_edges()</code></a></li>
 <li>13.3 <a href="#id_133-tissue-holes--detect_tissue_holes">Tissue
 holes — <code>detect_tissue_holes()</code></a></li>
+<li>13.4 <a href="#id_134-tissue-folds--detect_tissue_folds">Tissue
+folds — <code>detect_tissue_folds()</code></a></li>
 </ul></li>
 <li><a href="#id_14-is-the-annotation-spatially-coherent--spatialconcordance">Is
 the annotation spatially coherent? —
@@ -515,6 +517,17 @@ and reads as interior. The default <code>&quot;section_id&quot;</code> is what
 <code>SplitSections()</code> writes, so this usually just works; the
 function reports the grouping either way. Nothing else is affected, so
 splitting the object by section changes no other metric.</p>
+<p><code>GenerateQCReport()</code> takes the same argument and uses it
+for a second purpose: naming the sections on the spatial maps. Those
+maps facet by image, so a slide carrying five sections is one panel with
+five anonymous pieces of tissue — and a fold or a dim quadrant you can
+see in the figure cannot be matched to its row in the tables above it.
+With <code>section_col</code> set, each piece gets a small tag above it
+showing the part of its name the panel title doesn’t already say
+(<code>M303agedfemale1_sec3</code> inside the
+<code>M303agedfemale1</code> panel reads <code>sec3</code>). Panels
+holding a single section are left alone, so one-section-per-image
+platforms look exactly as before.</p>
 <p>It also picks the mitochondrial pattern that matches your features.
 The loaders default to <code>&quot;^mt-&quot;</code> — lowercase, mouse — and
 <code>PercentageFeatureSet()</code> is case-sensitive, so <strong>human
@@ -952,6 +965,54 @@ spots.</p>
 <p>Both detectors add a label rather than removing cells, deliberately —
 inspect the labels spatially before subsetting on them.</p>
 </div>
+<div id="tissue-folds-detect_tissue_folds" class="section level3">
+<h3>13.4 Tissue folds — <code>detect_tissue_folds()</code></h3>
+<p>Where the section folded over on itself, putting two layers of tissue
+where there should be one.</p>
+<div class="sourceCode" id="cb28"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_tissue_folds</span>(obj)                      <span class="co"># fold_layer + fold_ratio</span></span>
+<span id="cb28-2"><a href="#cb28-2" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_tissue_folds</span>(obj, <span class="at">fold_ratio =</span> <span class="fl">1.35</span>)   <span class="co"># more sensitive</span></span></code></pre></div>
+<p>It works by estimating how much tissue is actually in each
+neighbourhood — summed cell volume over the area it occupies, which has
+units of length and is an <strong>apparent thickness</strong>. A fold
+roughly doubles it.</p>
+<p><strong>It is deliberately not a density detector</strong>, and
+that’s the whole point. Density alone cannot tell a fold from genuinely
+dense anatomy: a granule layer or packed grey matter is many
+<em>small</em> cells, so cells-per-area is high but the tissue present
+is unremarkable. On synthetic sections a planted fold reads 2.01× while
+a region of identical areal density built from half-sized cells reads
+1.08× and is correctly ignored — even though a density-based detector
+flags it.</p>
+<p>It also doesn’t depend on how segmentation resolves the fold, which
+you can’t know in advance. Two layers segmented as separate cells:
+density doubles, volume per cell normal. Segmentation merging across z:
+density normal, volume doubles. Their product doubles either way.</p>
+<p>Three things to keep in mind:</p>
+<ul>
+<li><strong>Segmentation platforms only.</strong> It needs a per-cell
+volume, so Xenium, MERSCOPE and CosMx. Visium and Visium HD have
+fixed-size spots; the function errors rather than returning zeros that
+look like a clean result.</li>
+<li><strong>Every call is a candidate.</strong> The threshold is
+relative to each section’s own median with no ground truth behind it,
+and a tight cluster of genuinely large cells will trip it.
+<code>fold_ratio</code> is written alongside the label precisely so you
+can map it and judge: pass it to
+<code>GenerateQCReport(spatial_metrics = ...)</code>, or plot it
+directly.</li>
+<li><strong>Edges read low, not high.</strong> Near a section boundary
+the neighbourhood extends past the tissue, so apparent thickness is
+underestimated. That’s the safe direction — no false folds at edges —
+but a fold running along one is harder to see.</li>
+</ul>
+<p>The report gains a <strong>Tissue folds</strong> section when
+<code>fold_layer</code> is present, and folded spots join the edge and
+hole spots in the survive-every-filter table. If your slides carry
+several sections each, set <code>section_col</code> on the report call
+too, so the map tags each section with its name — otherwise the fold map
+tells you a slide has a fold without telling you which section it is
+in.</p>
+</div>
 </div>
 <div id="is-the-annotation-spatially-coherent-spatialconcordance" class="section level2">
 <h2>14. Is the annotation spatially coherent? —
@@ -959,7 +1020,7 @@ inspect the labels spatially before subsetting on them.</p>
 <p>Tests whether cells sharing a label sit near each other more than
 chance, by permutation. This is the closest thing to an objective check
 that a clustering or deconvolution result is spatially real.</p>
-<div class="sourceCode" id="cb28"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(obj, <span class="at">group.by =</span> <span class="st">&quot;seurat_clusters&quot;</span>, <span class="at">k =</span> <span class="dv">6</span>, <span class="at">n_perm =</span> <span class="dv">100</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb29"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb29-1"><a href="#cb29-1" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(obj, <span class="at">group.by =</span> <span class="st">&quot;seurat_clusters&quot;</span>, <span class="at">k =</span> <span class="dv">6</span>, <span class="at">n_perm =</span> <span class="dv">100</span>)</span></code></pre></div>
 <p>One row per image, with <code>observed</code> (mean same-label
 neighbor fraction), <code>null_mean</code>, <code>z</code>,
 <code>p</code>, <code>padj</code>.</p>
@@ -967,8 +1028,8 @@ neighbor fraction), <code>null_mean</code>, <code>z</code>,
 <code>z</code> near zero says they’re scattered — which for a
 tissue-architecture cluster means the cluster is probably technical. Run
 it on a shuffled label as a negative control:</p>
-<div class="sourceCode" id="cb29"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb29-1"><a href="#cb29-1" tabindex="-1"></a>obj<span class="sc">$</span>shuffled <span class="ot">&lt;-</span> <span class="fu">sample</span>(obj<span class="sc">$</span>seurat_clusters)</span>
-<span id="cb29-2"><a href="#cb29-2" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(obj, <span class="at">group.by =</span> <span class="st">&quot;shuffled&quot;</span>)   <span class="co"># z should be ~0</span></span></code></pre></div>
+<div class="sourceCode" id="cb30"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a>obj<span class="sc">$</span>shuffled <span class="ot">&lt;-</span> <span class="fu">sample</span>(obj<span class="sc">$</span>seurat_clusters)</span>
+<span id="cb30-2"><a href="#cb30-2" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(obj, <span class="at">group.by =</span> <span class="st">&quot;shuffled&quot;</span>)   <span class="co"># z should be ~0</span></span></code></pre></div>
 <p><code>exclude</code> drops labels before scoring — useful for an
 “Unknown” or low-quality class that would otherwise dominate.</p>
 </div>
@@ -979,50 +1040,50 @@ it on a shuffled label as a negative control:</p>
 <code>@images</code> inconsistent with the cells that remain;
 <code>SubsetSpatial()</code> subsets every image alongside the
 expression data and drops images left with no cells, with a message.</p>
-<div class="sourceCode" id="cb30"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">subset =</span> celltype <span class="sc">==</span> <span class="st">&quot;Hepatocyte&quot;</span>)</span>
-<span id="cb30-2"><a href="#cb30-2" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">cells =</span> keep_barcodes)</span>
-<span id="cb30-3"><a href="#cb30-3" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">idents =</span> <span class="fu">c</span>(<span class="st">&quot;0&quot;</span>, <span class="st">&quot;3&quot;</span>))</span>
-<span id="cb30-4"><a href="#cb30-4" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">features =</span> keep_genes)   <span class="co"># images untouched</span></span></code></pre></div>
+<div class="sourceCode" id="cb31"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb31-1"><a href="#cb31-1" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">subset =</span> celltype <span class="sc">==</span> <span class="st">&quot;Hepatocyte&quot;</span>)</span>
+<span id="cb31-2"><a href="#cb31-2" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">cells =</span> keep_barcodes)</span>
+<span id="cb31-3"><a href="#cb31-3" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">idents =</span> <span class="fu">c</span>(<span class="st">&quot;0&quot;</span>, <span class="st">&quot;3&quot;</span>))</span>
+<span id="cb31-4"><a href="#cb31-4" tabindex="-1"></a>obj_sub <span class="ot">&lt;-</span> <span class="fu">SubsetSpatial</span>(obj, <span class="at">features =</span> keep_genes)   <span class="co"># images untouched</span></span></code></pre></div>
 <p>Two related helpers:</p>
-<div class="sourceCode" id="cb31"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb31-1"><a href="#cb31-1" tabindex="-1"></a><span class="co"># Images named image, image.1, image.2... -&gt; meaningful names</span></span>
-<span id="cb31-2"><a href="#cb31-2" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">RenameSpatialImages</span>(obj, <span class="at">group_col =</span> <span class="st">&quot;sample&quot;</span>)</span>
-<span id="cb31-3"><a href="#cb31-3" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">RenameSpatialImages</span>(obj, <span class="at">new_names =</span> <span class="fu">c</span>(<span class="at">image =</span> <span class="st">&quot;slice_A&quot;</span>))</span>
-<span id="cb31-4"><a href="#cb31-4" tabindex="-1"></a></span>
-<span id="cb31-5"><a href="#cb31-5" tabindex="-1"></a><span class="co"># Shrink an object for sharing: drop images, or keep coordinates only</span></span>
-<span id="cb31-6"><a href="#cb31-6" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">DropSpatialImage</span>(obj, <span class="at">mode =</span> <span class="st">&quot;downgrade&quot;</span>)   <span class="co"># coords stay, pixels go</span></span>
-<span id="cb31-7"><a href="#cb31-7" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">DropSpatialImage</span>(obj, <span class="at">mode =</span> <span class="st">&quot;remove&quot;</span>)      <span class="co"># everything goes</span></span></code></pre></div>
+<div class="sourceCode" id="cb32"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb32-1"><a href="#cb32-1" tabindex="-1"></a><span class="co"># Images named image, image.1, image.2... -&gt; meaningful names</span></span>
+<span id="cb32-2"><a href="#cb32-2" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">RenameSpatialImages</span>(obj, <span class="at">group_col =</span> <span class="st">&quot;sample&quot;</span>)</span>
+<span id="cb32-3"><a href="#cb32-3" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">RenameSpatialImages</span>(obj, <span class="at">new_names =</span> <span class="fu">c</span>(<span class="at">image =</span> <span class="st">&quot;slice_A&quot;</span>))</span>
+<span id="cb32-4"><a href="#cb32-4" tabindex="-1"></a></span>
+<span id="cb32-5"><a href="#cb32-5" tabindex="-1"></a><span class="co"># Shrink an object for sharing: drop images, or keep coordinates only</span></span>
+<span id="cb32-6"><a href="#cb32-6" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">DropSpatialImage</span>(obj, <span class="at">mode =</span> <span class="st">&quot;downgrade&quot;</span>)   <span class="co"># coords stay, pixels go</span></span>
+<span id="cb32-7"><a href="#cb32-7" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">DropSpatialImage</span>(obj, <span class="at">mode =</span> <span class="st">&quot;remove&quot;</span>)      <span class="co"># everything goes</span></span></code></pre></div>
 <p><code>mode = &quot;downgrade&quot;</code> is usually what you want before
 <code>saveRDS()</code> — the hires image is often most of the file size,
 and coordinates are what analysis needs.</p>
 </div>
 <div id="a-spatial-qc-recipe" class="section level2">
 <h2>16. A spatial QC recipe</h2>
-<div class="sourceCode" id="cb32"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb32-1"><a href="#cb32-1" tabindex="-1"></a><span class="co"># 1. What am I holding?</span></span>
-<span id="cb32-2"><a href="#cb32-2" tabindex="-1"></a>vis <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(data_dirs, <span class="at">file_type =</span> <span class="st">&quot;h5&quot;</span>)</span>
-<span id="cb32-3"><a href="#cb32-3" tabindex="-1"></a><span class="fu">SpatialObjectInfo</span>(vis)</span>
-<span id="cb32-4"><a href="#cb32-4" tabindex="-1"></a><span class="fu">check_gene_ids_across_objects</span>(vis)</span>
-<span id="cb32-5"><a href="#cb32-5" tabindex="-1"></a></span>
-<span id="cb32-6"><a href="#cb32-6" tabindex="-1"></a><span class="co"># 2. Standard metric QC</span></span>
-<span id="cb32-7"><a href="#cb32-7" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(vis, <span class="at">output_file =</span> <span class="st">&quot;qc/visium_qc.html&quot;</span>,</span>
-<span id="cb32-8"><a href="#cb32-8" tabindex="-1"></a>                 <span class="at">metadata_cols =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_Spatial&quot;</span>, <span class="st">&quot;nCount_Spatial&quot;</span>,</span>
-<span id="cb32-9"><a href="#cb32-9" tabindex="-1"></a>                                   <span class="st">&quot;percent.mt&quot;</span>))</span>
-<span id="cb32-10"><a href="#cb32-10" tabindex="-1"></a><span class="co">#    -&gt; edit qc/visium_qc_cutoffs.csv here &lt;-</span></span>
-<span id="cb32-11"><a href="#cb32-11" tabindex="-1"></a>vis_f <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(vis, <span class="at">cutoffs =</span> <span class="st">&quot;qc/visium_qc_cutoffs.csv&quot;</span>,</span>
-<span id="cb32-12"><a href="#cb32-12" tabindex="-1"></a>                        <span class="at">return_report =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb32-13"><a href="#cb32-13" tabindex="-1"></a><span class="fu">QCComparePlots</span>(vis, vis_f<span class="sc">$</span>obj)</span>
-<span id="cb32-14"><a href="#cb32-14" tabindex="-1"></a></span>
-<span id="cb32-15"><a href="#cb32-15" tabindex="-1"></a><span class="co"># 3. Spatial artifacts -- label, look, then decide</span></span>
-<span id="cb32-16"><a href="#cb32-16" tabindex="-1"></a>edges <span class="ot">&lt;-</span> <span class="fu">EdgeDetectionVisium</span>(<span class="at">seurat.obj =</span> vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]])</span>
-<span id="cb32-17"><a href="#cb32-17" tabindex="-1"></a>vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]]<span class="sc">$</span>edge <span class="ot">&lt;-</span> edges<span class="sc">$</span>Filter2[<span class="fu">match</span>(<span class="fu">colnames</span>(vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]]),</span>
-<span id="cb32-18"><a href="#cb32-18" tabindex="-1"></a>                                           edges<span class="sc">$</span>barcode)]</span>
-<span id="cb32-19"><a href="#cb32-19" tabindex="-1"></a><span class="fu">SpatialDimPlotFixed</span>(vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]], <span class="at">group.by =</span> <span class="st">&quot;edge&quot;</span>)</span>
-<span id="cb32-20"><a href="#cb32-20" tabindex="-1"></a></span>
-<span id="cb32-21"><a href="#cb32-21" tabindex="-1"></a><span class="co"># 4. Cluster, then ask whether the clusters are spatially real</span></span>
-<span id="cb32-22"><a href="#cb32-22" tabindex="-1"></a>merged <span class="ot">&lt;-</span> <span class="fu">MergeSeurat</span>(vis_f<span class="sc">$</span>obj, <span class="at">spatial =</span> <span class="st">&quot;Visium&quot;</span>)</span>
-<span id="cb32-23"><a href="#cb32-23" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(merged, <span class="at">group.by =</span> <span class="st">&quot;seurat_clusters&quot;</span>)</span>
-<span id="cb32-24"><a href="#cb32-24" tabindex="-1"></a></span>
-<span id="cb32-25"><a href="#cb32-25" tabindex="-1"></a><span class="co"># 5. Shrink before saving</span></span>
-<span id="cb32-26"><a href="#cb32-26" tabindex="-1"></a><span class="fu">saveRDS</span>(<span class="fu">DropSpatialImage</span>(merged, <span class="at">mode =</span> <span class="st">&quot;downgrade&quot;</span>), <span class="st">&quot;visium_qc.rds&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb33"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb33-1"><a href="#cb33-1" tabindex="-1"></a><span class="co"># 1. What am I holding?</span></span>
+<span id="cb33-2"><a href="#cb33-2" tabindex="-1"></a>vis <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(data_dirs, <span class="at">file_type =</span> <span class="st">&quot;h5&quot;</span>)</span>
+<span id="cb33-3"><a href="#cb33-3" tabindex="-1"></a><span class="fu">SpatialObjectInfo</span>(vis)</span>
+<span id="cb33-4"><a href="#cb33-4" tabindex="-1"></a><span class="fu">check_gene_ids_across_objects</span>(vis)</span>
+<span id="cb33-5"><a href="#cb33-5" tabindex="-1"></a></span>
+<span id="cb33-6"><a href="#cb33-6" tabindex="-1"></a><span class="co"># 2. Standard metric QC</span></span>
+<span id="cb33-7"><a href="#cb33-7" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(vis, <span class="at">output_file =</span> <span class="st">&quot;qc/visium_qc.html&quot;</span>,</span>
+<span id="cb33-8"><a href="#cb33-8" tabindex="-1"></a>                 <span class="at">metadata_cols =</span> <span class="fu">c</span>(<span class="st">&quot;nFeature_Spatial&quot;</span>, <span class="st">&quot;nCount_Spatial&quot;</span>,</span>
+<span id="cb33-9"><a href="#cb33-9" tabindex="-1"></a>                                   <span class="st">&quot;percent.mt&quot;</span>))</span>
+<span id="cb33-10"><a href="#cb33-10" tabindex="-1"></a><span class="co">#    -&gt; edit qc/visium_qc_cutoffs.csv here &lt;-</span></span>
+<span id="cb33-11"><a href="#cb33-11" tabindex="-1"></a>vis_f <span class="ot">&lt;-</span> <span class="fu">ApplyQCFilters</span>(vis, <span class="at">cutoffs =</span> <span class="st">&quot;qc/visium_qc_cutoffs.csv&quot;</span>,</span>
+<span id="cb33-12"><a href="#cb33-12" tabindex="-1"></a>                        <span class="at">return_report =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb33-13"><a href="#cb33-13" tabindex="-1"></a><span class="fu">QCComparePlots</span>(vis, vis_f<span class="sc">$</span>obj)</span>
+<span id="cb33-14"><a href="#cb33-14" tabindex="-1"></a></span>
+<span id="cb33-15"><a href="#cb33-15" tabindex="-1"></a><span class="co"># 3. Spatial artifacts -- label, look, then decide</span></span>
+<span id="cb33-16"><a href="#cb33-16" tabindex="-1"></a>edges <span class="ot">&lt;-</span> <span class="fu">EdgeDetectionVisium</span>(<span class="at">seurat.obj =</span> vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]])</span>
+<span id="cb33-17"><a href="#cb33-17" tabindex="-1"></a>vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]]<span class="sc">$</span>edge <span class="ot">&lt;-</span> edges<span class="sc">$</span>Filter2[<span class="fu">match</span>(<span class="fu">colnames</span>(vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]]),</span>
+<span id="cb33-18"><a href="#cb33-18" tabindex="-1"></a>                                           edges<span class="sc">$</span>barcode)]</span>
+<span id="cb33-19"><a href="#cb33-19" tabindex="-1"></a><span class="fu">SpatialDimPlotFixed</span>(vis_f<span class="sc">$</span>obj[[<span class="dv">1</span>]], <span class="at">group.by =</span> <span class="st">&quot;edge&quot;</span>)</span>
+<span id="cb33-20"><a href="#cb33-20" tabindex="-1"></a></span>
+<span id="cb33-21"><a href="#cb33-21" tabindex="-1"></a><span class="co"># 4. Cluster, then ask whether the clusters are spatially real</span></span>
+<span id="cb33-22"><a href="#cb33-22" tabindex="-1"></a>merged <span class="ot">&lt;-</span> <span class="fu">MergeSeurat</span>(vis_f<span class="sc">$</span>obj, <span class="at">spatial =</span> <span class="st">&quot;Visium&quot;</span>)</span>
+<span id="cb33-23"><a href="#cb33-23" tabindex="-1"></a><span class="fu">SpatialConcordance</span>(merged, <span class="at">group.by =</span> <span class="st">&quot;seurat_clusters&quot;</span>)</span>
+<span id="cb33-24"><a href="#cb33-24" tabindex="-1"></a></span>
+<span id="cb33-25"><a href="#cb33-25" tabindex="-1"></a><span class="co"># 5. Shrink before saving</span></span>
+<span id="cb33-26"><a href="#cb33-26" tabindex="-1"></a><span class="fu">saveRDS</span>(<span class="fu">DropSpatialImage</span>(merged, <span class="at">mode =</span> <span class="st">&quot;downgrade&quot;</span>), <span class="st">&quot;visium_qc.rds&quot;</span>)</span></code></pre></div>
 <hr />
 </div>
 <div id="see-also" class="section level2">

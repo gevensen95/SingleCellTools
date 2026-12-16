@@ -47,6 +47,8 @@ Salk Institute
       `detect_fov_edges()`](#132-imaging-platform-fov-edges--detect_fov_edges)
     - 13.3 [Tissue holes —
       `detect_tissue_holes()`](#133-tissue-holes--detect_tissue_holes)
+    - 13.4 [Tissue folds —
+      `detect_tissue_folds()`](#134-tissue-folds--detect_tissue_folds)
 14. [Is the annotation spatially coherent? —
     `SpatialConcordance()`](#14-is-the-annotation-spatially-coherent--spatialconcordance)
 15. [Subsetting without corrupting
@@ -150,6 +152,17 @@ neighbour in the next section and reads as interior. The default
 `"section_id"` is what `SplitSections()` writes, so this usually just
 works; the function reports the grouping either way. Nothing else is
 affected, so splitting the object by section changes no other metric.
+
+`GenerateQCReport()` takes the same argument and uses it for a second
+purpose: naming the sections on the spatial maps. Those maps facet by
+image, so a slide carrying five sections is one panel with five
+anonymous pieces of tissue — and a fold or a dim quadrant you can see in
+the figure cannot be matched to its row in the tables above it. With
+`section_col` set, each piece gets a small tag above it showing the part
+of its name the panel title doesn’t already say (`M303agedfemale1_sec3`
+inside the `M303agedfemale1` panel reads `sec3`). Panels holding a
+single section are left alone, so one-section-per-image platforms look
+exactly as before.
 
 It also picks the mitochondrial pattern that matches your features. The
 loaders default to `"^mt-"` — lowercase, mouse — and
@@ -656,6 +669,56 @@ lumens, set it — or those lumens cost you their border spots.
 
 Both detectors add a label rather than removing cells, deliberately —
 inspect the labels spatially before subsetting on them.
+
+### 13.4 Tissue folds — `detect_tissue_folds()`
+
+Where the section folded over on itself, putting two layers of tissue
+where there should be one.
+
+``` r
+obj <- detect_tissue_folds(obj)                      # fold_layer + fold_ratio
+obj <- detect_tissue_folds(obj, fold_ratio = 1.35)   # more sensitive
+```
+
+It works by estimating how much tissue is actually in each neighbourhood
+— summed cell volume over the area it occupies, which has units of
+length and is an **apparent thickness**. A fold roughly doubles it.
+
+**It is deliberately not a density detector**, and that’s the whole
+point. Density alone cannot tell a fold from genuinely dense anatomy: a
+granule layer or packed grey matter is many *small* cells, so
+cells-per-area is high but the tissue present is unremarkable. On
+synthetic sections a planted fold reads 2.01× while a region of
+identical areal density built from half-sized cells reads 1.08× and is
+correctly ignored — even though a density-based detector flags it.
+
+It also doesn’t depend on how segmentation resolves the fold, which you
+can’t know in advance. Two layers segmented as separate cells: density
+doubles, volume per cell normal. Segmentation merging across z: density
+normal, volume doubles. Their product doubles either way.
+
+Three things to keep in mind:
+
+- **Segmentation platforms only.** It needs a per-cell volume, so
+  Xenium, MERSCOPE and CosMx. Visium and Visium HD have fixed-size
+  spots; the function errors rather than returning zeros that look like
+  a clean result.
+- **Every call is a candidate.** The threshold is relative to each
+  section’s own median with no ground truth behind it, and a tight
+  cluster of genuinely large cells will trip it. `fold_ratio` is written
+  alongside the label precisely so you can map it and judge: pass it to
+  `GenerateQCReport(spatial_metrics = ...)`, or plot it directly.
+- **Edges read low, not high.** Near a section boundary the
+  neighbourhood extends past the tissue, so apparent thickness is
+  underestimated. That’s the safe direction — no false folds at edges —
+  but a fold running along one is harder to see.
+
+The report gains a **Tissue folds** section when `fold_layer` is
+present, and folded spots join the edge and hole spots in the
+survive-every-filter table. If your slides carry several sections each,
+set `section_col` on the report call too, so the map tags each section
+with its name — otherwise the fold map tells you a slide has a fold
+without telling you which section it is in.
 
 ## 14. Is the annotation spatially coherent? — `SpatialConcordance()`
 

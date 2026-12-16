@@ -14,6 +14,7 @@ GenerateQCReport(
   doublet_col = "doublet_finder",
   edge_col = "edge_layer",
   hole_col = "hole_layer",
+  fold_col = "fold_layer",
   top_n_genes = 20,
   mad_multiplier = 3,
   atac_aware_cutoffs = TRUE,
@@ -64,6 +65,12 @@ default \code{label_col}. \code{NULL} skips the section.}
 \code{\link{detect_tissue_holes}} (0 = not next to a hole, 1 = ring
 bordering a hole, ...). Default \code{"hole_layer"}. \code{NULL} skips
 the section.}
+
+\item{fold_col}{Metadata column holding fold labels, as written by
+\code{\link{detect_tissue_folds}} (0 = single thickness, 1 = fold
+core, 2 = margin). Default \code{"fold_layer"}. \code{NULL} skips the
+section. Folded spots join the edge and hole spots in the
+survive-every-filter table.}
 
 \item{top_n_genes}{Number of top-expressed genes per sample to display.
 Default 20. Also sets the N in the derived per-cell
@@ -136,8 +143,13 @@ usual case, and is exactly what \code{\link{SplitSections}} exists to
 label. Grouping by image there measures across the gap between
 sections, so a cell at a section edge finds a neighbour in the next
 section and reads as interior, blunting the signal the metric is for.
-Only \code{neighbor_distance} is affected; every other metric is
-computed from a single cell's own counts.}
+It also names the sections on the spatial maps: where a panel holds
+more than one, each piece gets a small tag above it carrying the part
+of its name the panel title doesn't already show, so a flagged section
+in the figure can be matched to its row in the tables. Panels holding
+one section are left alone, since the strip title already names them.
+No other metric is affected; the rest are computed from a single
+cell's own counts.}
 
 \item{complexity_score}{Logical; if TRUE (default), derive a
 \code{log10GenesPerUMI} "complexity" (a.k.a. novelty) score per cell --
