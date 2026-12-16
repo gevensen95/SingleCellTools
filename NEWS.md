@@ -335,6 +335,42 @@
 
 ## Bug fixes
 
+- `GenerateQCReport()` could produce a report an order of magnitude larger
+  than it should be, with nothing but a warning to say why. `knitr` opens
+  `png()` for every figure; where the default bitmap device can't open —
+  a headless macOS or SSH session with neither quartz nor X11 — the render
+  still succeeds but the figures come out through a path that compresses
+  far worse. The only symptom was the file size: a 36-section spatial
+  report came out at **437 MB instead of ~30 MB**, accompanied by
+  `unable to open connection to X11 display ''`. Both functions now probe
+  the device up front and switch to cairo for the duration of the render
+  when the default can't open, restoring the option on exit, and say so.
+  Where cairo isn't available either, a warning names the problem instead
+  of leaving it to be discovered from a file listing.
+
+- `GenerateQCReport()` left two figure heights uncapped. The many-sample
+  work capped the violin (40in), cell-count (26in) and correlation (20in)
+  figures but missed the top-expressed-genes and spatial ones, so 36
+  samples asked for a 52.8-inch gene figure and seven 35.5-inch spatial
+  figures — 370 inches of figure in one document. Both are now capped at
+  30in, with a message naming the lever (`top_n_genes`, or
+  `spatial_max_cols`) when the cap bites.
+
+- `neighbor_distance` measured spacing across section boundaries. It
+  grouped cells by image, but one image is not always one piece of tissue:
+  a slide carrying several serial sections is one image holding several,
+  which is exactly what `SplitSections()` exists to label. A cell at a
+  section edge therefore found a neighbour in the next section and read as
+  interior — blunting the signal the metric is for. Both `AddQCMetrics()`
+  and `GenerateQCReport()` gain `section_col` (default `"section_id"`,
+  `NULL` to disable), group by it when present, and report the grouping so
+  it is never silent. On a real 36-section MERSCOPE dataset this changed
+  0.018% of cells, because the sections were far enough apart that few
+  could reach across; sections placed closer together would be affected
+  more. Only `neighbor_distance` was ever affected — every other metric is
+  computed from a single cell's own counts and is identical however the
+  object is grouped or split.
+
 - `GenerateQCReport()`'s "QC-failed cells" section silently ignored every
   one-sided cutoff. The failure count required both `suggest_lo` and
   `suggest_hi` to be finite, but `atac_aware_cutoffs = TRUE` sets

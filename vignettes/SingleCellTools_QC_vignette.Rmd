@@ -120,6 +120,26 @@ coordinates. `platform` is for what detection genuinely can't settle:
   like a very small whole-transcriptome experiment.
 - **Grid vs segmented geometry** when no volume column survived.
 
+**On a targeted panel, two of these metrics largely restate sequencing
+depth.** `nFeature` is capped by the panel while `nCount` isn't, so
+`log10GenesPerUMI` falls as depth rises, and twenty genes hold a large share
+of a hundred counts almost by construction. Across 36 MERSCOPE sections both
+tracked `transcripts_per_volume` closely (Spearman −0.91 and −0.67) while
+`neighbor_distance` did not (−0.07). Read as independent signals they make
+one shallow section look like three separate problems — in the triage list,
+and again in the joint-survival counts. Prefer `nCount` for depth-based
+filtering and treat the other two as context; `AddQCMetrics()` says so when
+it detects a panel.
+
+**If your slides carry several sections each, pass `section_col`.** One
+image is not always one piece of tissue — a Vizgen slide with five serial
+sections is one image holding five — and `neighbor_distance` has to know
+where one piece ends, or a cell at a section edge finds a neighbour in the
+next section and reads as interior. The default `"section_id"` is what
+`SplitSections()` writes, so this usually just works; the function reports
+the grouping either way. Nothing else is affected, so splitting the object
+by section changes no other metric.
+
 It also picks the mitochondrial pattern that matches your features. The
 loaders default to `"^mt-"` — lowercase, mouse — and `PercentageFeatureSet()`
 is case-sensitive, so **human data run through that default gets

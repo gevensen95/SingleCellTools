@@ -22,6 +22,7 @@ GenerateQCReport(
   log_threshold = 10,
   spatial_max_cols = 3,
   spatial_metrics = NULL,
+  section_col = "section_id",
   complexity_score = TRUE
 )
 }
@@ -124,6 +125,19 @@ samples, e.g. \code{\"volume\"} for MERFISH, or the derived
 present are dropped with a message. Each map is a full
 per-cell scatter over every FOV, so each one costs real file size --
 this is the lever if a report gets too large to move around.}
+
+\item{section_col}{Metadata column naming one contiguous piece of
+tissue, used to group cells when measuring \code{neighbor_distance}.
+Default \code{"section_id"}, which \code{\link{SplitSections}} writes;
+\code{NULL}, or a name that isn't present, falls back to grouping by
+sample and image. This matters whenever one image holds more than one
+piece of tissue -- a slide carrying several serial sections is the
+usual case, and is exactly what \code{\link{SplitSections}} exists to
+label. Grouping by image there measures across the gap between
+sections, so a cell at a section edge finds a neighbour in the next
+section and reads as interior, blunting the signal the metric is for.
+Only \code{neighbor_distance} is affected; every other metric is
+computed from a single cell's own counts.}
 
 \item{complexity_score}{Logical; if TRUE (default), derive a
 \code{log10GenesPerUMI} "complexity" (a.k.a. novelty) score per cell --
