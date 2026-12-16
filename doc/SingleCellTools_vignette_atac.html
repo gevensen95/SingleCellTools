@@ -403,11 +403,28 @@ Scores and Annotation</a></li>
 Accessibility Between Conditions</a></li>
 <li><a href="#id_10-composition-analysis-between-conditions">Composition
 Analysis Between Conditions</a></li>
-<li><a href="#id_11-peak-to-gene-links-optional">Peak-to-Gene Links
-(Optional)</a></li>
-<li><a href="#id_12-tips-specific-to-atac-data">Tips Specific to ATAC
+<li><a href="#id_11-peak-to-gene-links--linkpeakstogenes">Peak-to-Gene
+Links — <code>LinkPeaksToGenes()</code></a></li>
+<li><a href="#id_12-enhancer-annotation-and-analysis">Enhancer
+Annotation and Analysis</a>
+<ul>
+<li>12.1 <a href="#id_121-peak-classification--annotatepeaks">Peak
+Classification — <code>AnnotatePeaks()</code></a></li>
+<li>12.2 <a href="#id_122-co-accessibility--runcicero">Co-Accessibility
+— <code>RunCicero()</code></a></li>
+<li>12.3 <a href="#id_123-tf-footprinting--runtffootprinting">TF
+Footprinting — <code>RunTFFootprinting()</code></a></li>
+<li>12.4 <a href="#id_124-super-enhancers--callsuperenhancers">Super-Enhancers —
+<code>CallSuperEnhancers()</code></a></li>
+</ul></li>
+<li><a href="#id_13-gene-regulatory-networks--runscenic--runeregulons">Gene
+Regulatory Networks — <code>RunSCENIC()</code> /
+<code>RunERegulons()</code></a></li>
+<li><a href="#id_14-joint-rnaatac-integration--integratemodalities">Joint
+RNA+ATAC Integration — <code>IntegrateModalities()</code></a></li>
+<li><a href="#id_15-tips-specific-to-atac-data">Tips Specific to ATAC
 Data</a></li>
-<li><a href="#id_13-session-info">Session Info</a></li>
+<li><a href="#id_16-session-info">Session Info</a></li>
 </ol>
 <hr />
 </div>
@@ -714,23 +731,31 @@ unchanged on the <code>&quot;ACTIVITY&quot;</code> assay:</p>
 enrichment (via <code>chromVAR</code>) tells you <em>which transcription
 factors’ binding sites look accessible</em>, per cell – useful for
 spotting a regulatory program driving a cluster or condition rather than
-a single gene. This is plain Signac/chromVAR, not wrapped by
-<code>SingleCellTools</code>:</p>
-<div class="sourceCode" id="cb15"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a>pfm <span class="ot">&lt;-</span> TFBSTools<span class="sc">::</span><span class="fu">getMatrixSet</span>(</span>
-<span id="cb15-2"><a href="#cb15-2" tabindex="-1"></a>  <span class="at">x    =</span> JASPAR2020<span class="sc">::</span>JASPAR2020,</span>
-<span id="cb15-3"><a href="#cb15-3" tabindex="-1"></a>  <span class="at">opts =</span> <span class="fu">list</span>(<span class="at">collection =</span> <span class="st">&quot;CORE&quot;</span>, <span class="at">tax_group =</span> <span class="st">&quot;vertebrates&quot;</span>)</span>
-<span id="cb15-4"><a href="#cb15-4" tabindex="-1"></a>)</span>
-<span id="cb15-5"><a href="#cb15-5" tabindex="-1"></a></span>
-<span id="cb15-6"><a href="#cb15-6" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">AddMotifs</span>(combined, <span class="at">genome =</span> BSgenome.Mmusculus.UCSC.mm10<span class="sc">::</span>BSgenome.Mmusculus.UCSC.mm10,</span>
-<span id="cb15-7"><a href="#cb15-7" tabindex="-1"></a>                     <span class="at">pfm =</span> pfm)</span>
-<span id="cb15-8"><a href="#cb15-8" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">RunChromVAR</span>(combined, <span class="at">genome =</span> BSgenome.Mmusculus.UCSC.mm10<span class="sc">::</span>BSgenome.Mmusculus.UCSC.mm10)</span>
-<span id="cb15-9"><a href="#cb15-9" tabindex="-1"></a></span>
-<span id="cb15-10"><a href="#cb15-10" tabindex="-1"></a><span class="fu">DefaultAssay</span>(combined) <span class="ot">&lt;-</span> <span class="st">&quot;chromvar&quot;</span></span>
-<span id="cb15-11"><a href="#cb15-11" tabindex="-1"></a><span class="co"># Example: CTCF motif accessibility per cluster (swap in the JASPAR ID you care about)</span></span>
-<span id="cb15-12"><a href="#cb15-12" tabindex="-1"></a><span class="fu">FeaturePlot</span>(combined, <span class="at">features =</span> <span class="st">&quot;MA0139.1&quot;</span>)</span>
-<span id="cb15-13"><a href="#cb15-13" tabindex="-1"></a><span class="fu">VlnPlot</span>(combined, <span class="at">features =</span> <span class="st">&quot;MA0139.1&quot;</span>, <span class="at">group.by =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
-<span id="cb15-14"><a href="#cb15-14" tabindex="-1"></a></span>
-<span id="cb15-15"><a href="#cb15-15" tabindex="-1"></a><span class="fu">DefaultAssay</span>(combined) <span class="ot">&lt;-</span> <span class="st">&quot;ATAC&quot;</span>   <span class="co"># switch back for the rest of this vignette</span></span></code></pre></div>
+a single gene. <code>RunATACMotifEnrichment()</code> wraps the standard
+Signac/chromVAR sequence (<code>AddMotifs()</code> +
+<code>RunChromVAR()</code>) into one call:</p>
+<div class="sourceCode" id="cb15"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">RunATACMotifEnrichment</span>(</span>
+<span id="cb15-2"><a href="#cb15-2" tabindex="-1"></a>  combined,</span>
+<span id="cb15-3"><a href="#cb15-3" tabindex="-1"></a>  <span class="at">genome =</span> BSgenome.Mmusculus.UCSC.mm10<span class="sc">::</span>BSgenome.Mmusculus.UCSC.mm10</span>
+<span id="cb15-4"><a href="#cb15-4" tabindex="-1"></a>  <span class="co"># pfm = NULL fetches JASPAR2020&#39;s vertebrate-wide motif set by default;</span></span>
+<span id="cb15-5"><a href="#cb15-5" tabindex="-1"></a>  <span class="co"># pass your own TFBSTools::PFMatrixList to use a different database</span></span>
+<span id="cb15-6"><a href="#cb15-6" tabindex="-1"></a>)</span>
+<span id="cb15-7"><a href="#cb15-7" tabindex="-1"></a></span>
+<span id="cb15-8"><a href="#cb15-8" tabindex="-1"></a><span class="fu">DefaultAssay</span>(combined) <span class="ot">&lt;-</span> <span class="st">&quot;chromvar&quot;</span></span>
+<span id="cb15-9"><a href="#cb15-9" tabindex="-1"></a><span class="co"># Example: CTCF motif accessibility per cluster (swap in the JASPAR ID you care about)</span></span>
+<span id="cb15-10"><a href="#cb15-10" tabindex="-1"></a><span class="fu">FeaturePlot</span>(combined, <span class="at">features =</span> <span class="st">&quot;MA0139.1&quot;</span>)</span>
+<span id="cb15-11"><a href="#cb15-11" tabindex="-1"></a><span class="fu">VlnPlot</span>(combined, <span class="at">features =</span> <span class="st">&quot;MA0139.1&quot;</span>, <span class="at">group.by =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
+<span id="cb15-12"><a href="#cb15-12" tabindex="-1"></a></span>
+<span id="cb15-13"><a href="#cb15-13" tabindex="-1"></a><span class="fu">DefaultAssay</span>(combined) <span class="ot">&lt;-</span> <span class="st">&quot;ATAC&quot;</span>   <span class="co"># switch back for the rest of this vignette</span></span></code></pre></div>
+<p>Querying vertebrate-wide motifs by default (rather than restricting
+to one species) is standard practice here – DNA-binding motifs are far
+more conserved across species than the genes encoding the TFs
+themselves, so this isn’t mouse-specific despite our data being mouse.
+Pass <code>compute_motifs = FALSE</code> if <code>combined</code>
+already has a motif object attached and you only want the
+<code>RunChromVAR()</code> step, or <code>run_chromvar = FALSE</code> to
+scan motifs without it (e.g. before <code>RunTFFootprinting()</code> in
+§12.3, which only needs the motif scan).</p>
 <p><code>AddMotifs()</code>’s querying vertebrate-wide motifs (rather
 than restricting to one species) is standard practice here – DNA-binding
 motifs are far more conserved across species than the genes encoding the
@@ -791,6 +816,13 @@ replicates:</p>
 <span id="cb18-8"><a href="#cb18-8" tabindex="-1"></a>)</span>
 <span id="cb18-9"><a href="#cb18-9" tabindex="-1"></a>pb_atac<span class="sc">$</span>results                       <span class="co"># DESeq2 results, one row per peak</span></span>
 <span id="cb18-10"><a href="#cb18-10" tabindex="-1"></a><span class="fu">subset</span>(pb_atac<span class="sc">$</span>results, padj <span class="sc">&lt;</span> <span class="fl">0.05</span>)</span></code></pre></div>
+<p><strong>Gene context for hits.</strong> If you’ve run
+<code>AnnotatePeaks()</code> (§12.1) on <code>combined</code>, join
+<code>nearest_gene</code> onto either result directly – there’s no
+dedicated function for this, just a lookup against
+<code>combined@misc$peak_annotation</code>:</p>
+<div class="sourceCode" id="cb19"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" tabindex="-1"></a>ann <span class="ot">&lt;-</span> combined<span class="sc">@</span>misc<span class="sc">$</span>peak_annotation</span>
+<span id="cb19-2"><a href="#cb19-2" tabindex="-1"></a>pb_atac<span class="sc">$</span>results<span class="sc">$</span>nearest_gene <span class="ot">&lt;-</span> ann<span class="sc">$</span>nearest_gene[<span class="fu">match</span>(pb_atac<span class="sc">$</span>results<span class="sc">$</span>gene, ann<span class="sc">$</span>peak)]</span></code></pre></div>
 <hr />
 </div>
 </div>
@@ -802,14 +834,14 @@ uses the exact same functions as the RNA/spatial vignettes –
 <code>CompositionEstimationPlot()</code> only need a
 <code>group_col</code>/<code>sample_col</code>/<code>condition_col</code>
 on any Seurat object, ATAC included:</p>
-<div class="sourceCode" id="cb19"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" tabindex="-1"></a>comp <span class="ot">&lt;-</span> <span class="fu">CompositionAnalysis</span>(</span>
-<span id="cb19-2"><a href="#cb19-2" tabindex="-1"></a>  combined,</span>
-<span id="cb19-3"><a href="#cb19-3" tabindex="-1"></a>  <span class="at">group_col     =</span> <span class="st">&quot;cell_type&quot;</span>,</span>
-<span id="cb19-4"><a href="#cb19-4" tabindex="-1"></a>  <span class="at">sample_col    =</span> <span class="st">&quot;orig.ident&quot;</span>,</span>
-<span id="cb19-5"><a href="#cb19-5" tabindex="-1"></a>  <span class="at">condition_col =</span> <span class="st">&quot;treatment&quot;</span>,</span>
-<span id="cb19-6"><a href="#cb19-6" tabindex="-1"></a>  <span class="at">test          =</span> <span class="st">&quot;chisq&quot;</span></span>
-<span id="cb19-7"><a href="#cb19-7" tabindex="-1"></a>)</span>
-<span id="cb19-8"><a href="#cb19-8" tabindex="-1"></a>comp<span class="sc">$</span>proportions</span></code></pre></div>
+<div class="sourceCode" id="cb20"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" tabindex="-1"></a>comp <span class="ot">&lt;-</span> <span class="fu">CompositionAnalysis</span>(</span>
+<span id="cb20-2"><a href="#cb20-2" tabindex="-1"></a>  combined,</span>
+<span id="cb20-3"><a href="#cb20-3" tabindex="-1"></a>  <span class="at">group_col     =</span> <span class="st">&quot;cell_type&quot;</span>,</span>
+<span id="cb20-4"><a href="#cb20-4" tabindex="-1"></a>  <span class="at">sample_col    =</span> <span class="st">&quot;orig.ident&quot;</span>,</span>
+<span id="cb20-5"><a href="#cb20-5" tabindex="-1"></a>  <span class="at">condition_col =</span> <span class="st">&quot;treatment&quot;</span>,</span>
+<span id="cb20-6"><a href="#cb20-6" tabindex="-1"></a>  <span class="at">test          =</span> <span class="st">&quot;chisq&quot;</span></span>
+<span id="cb20-7"><a href="#cb20-7" tabindex="-1"></a>)</span>
+<span id="cb20-8"><a href="#cb20-8" tabindex="-1"></a>comp<span class="sc">$</span>proportions</span></code></pre></div>
 <p>As with every <code>test = ...</code> call in this package’s other
 vignettes: this pools cells across samples per condition, so it emits a
 <code>warning()</code> and shouldn’t be read as a valid replicate-level
@@ -817,27 +849,157 @@ p-value with only 2 samples per condition here.
 <code>CompositionEstimationPlot()</code> is the sample-respecting
 complement – one point per <code>orig.ident</code> (not per cell), plus
 a bootstrap 95% CI on the effect size, rather than a p-value:</p>
-<div class="sourceCode" id="cb20"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" tabindex="-1"></a><span class="fu">CompositionEstimationPlot</span>(comp, <span class="at">idx =</span> <span class="fu">c</span>(<span class="st">&quot;Vehicle&quot;</span>, <span class="st">&quot;DrugA&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb21"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb21-1"><a href="#cb21-1" tabindex="-1"></a><span class="fu">CompositionEstimationPlot</span>(comp, <span class="at">idx =</span> <span class="fu">c</span>(<span class="st">&quot;Vehicle&quot;</span>, <span class="st">&quot;DrugA&quot;</span>))</span></code></pre></div>
 <p>See the main vignette’s 3.11 section for a full walkthrough of how to
 read a <code>dabestr</code> estimation plot (the two-panel layout, and
 what each <code>effect</code> option measures) – the same plot type is
 used throughout this package.</p>
 <hr />
 </div>
-<div id="peak-to-gene-links-optional" class="section level2">
-<h2>11. Peak-to-Gene Links (Optional)</h2>
+<div id="peak-to-gene-links-linkpeakstogenes" class="section level2">
+<h2>11. Peak-to-Gene Links — <code>LinkPeaksToGenes()</code></h2>
 <p><code>Signac::LinkPeaks()</code> correlates peak accessibility with
 nearby gene expression across cells to nominate candidate regulatory
 links – it needs a matched RNA assay on the same cells (e.g. a multiome
 dataset), which this generic ATAC-only walkthrough doesn’t assume you
-have. If you do:</p>
-<div class="sourceCode" id="cb21"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb21-1"><a href="#cb21-1" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">RegionStats</span>(combined, <span class="at">genome =</span> BSgenome.Mmusculus.UCSC.mm10<span class="sc">::</span>BSgenome.Mmusculus.UCSC.mm10)</span>
-<span id="cb21-2"><a href="#cb21-2" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">LinkPeaks</span>(combined, <span class="at">peak.assay =</span> <span class="st">&quot;ATAC&quot;</span>, <span class="at">expression.assay =</span> <span class="st">&quot;RNA&quot;</span>)</span>
-<span id="cb21-3"><a href="#cb21-3" tabindex="-1"></a><span class="fu">CoveragePlot</span>(combined, <span class="at">region =</span> <span class="st">&quot;Epcam&quot;</span>, <span class="at">extend.upstream =</span> <span class="dv">5000</span>, <span class="at">extend.downstream =</span> <span class="dv">5000</span>)</span></code></pre></div>
+have. If you do, <code>LinkPeaksToGenes()</code> wraps the two-step
+Signac sequence (<code>RegionStats()</code> for peak GC content/length,
+then <code>LinkPeaks()</code> itself) into one call:</p>
+<div class="sourceCode" id="cb22"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">LinkPeaksToGenes</span>(</span>
+<span id="cb22-2"><a href="#cb22-2" tabindex="-1"></a>  combined,</span>
+<span id="cb22-3"><a href="#cb22-3" tabindex="-1"></a>  <span class="at">genome =</span> BSgenome.Mmusculus.UCSC.mm10<span class="sc">::</span>BSgenome.Mmusculus.UCSC.mm10</span>
+<span id="cb22-4"><a href="#cb22-4" tabindex="-1"></a>  <span class="co"># peak_assay/expression_assay = NULL auto-detect the ChromatinAssay and &quot;RNA&quot;</span></span>
+<span id="cb22-5"><a href="#cb22-5" tabindex="-1"></a>)</span>
+<span id="cb22-6"><a href="#cb22-6" tabindex="-1"></a><span class="fu">CoveragePlot</span>(combined, <span class="at">region =</span> <span class="st">&quot;Epcam&quot;</span>, <span class="at">extend.upstream =</span> <span class="dv">5000</span>, <span class="at">extend.downstream =</span> <span class="dv">5000</span>)</span>
+<span id="cb22-7"><a href="#cb22-7" tabindex="-1"></a></span>
+<span id="cb22-8"><a href="#cb22-8" tabindex="-1"></a><span class="co"># The links themselves -- feeds directly into §12&#39;s enhancer-promoter analysis</span></span>
+<span id="cb22-9"><a href="#cb22-9" tabindex="-1"></a>Signac<span class="sc">::</span><span class="fu">Links</span>(combined[[<span class="st">&quot;ATAC&quot;</span>]])</span></code></pre></div>
+<p>This is also the input <code>AnnotatePeaks()</code>,
+<code>RunCicero()</code>, and <code>RunERegulons()</code> build on below
+– run it before §12 if you’re following this vignette in order on
+multiome data.</p>
+<hr />
+</div>
+<div id="enhancer-annotation-and-analysis" class="section level2">
+<h2>12. Enhancer Annotation and Analysis</h2>
+<p>Everything so far has treated every accessible peak the same way.
+These four functions add the distinction real enhancer analysis needs:
+which peaks sit on a promoter vs. genuinely distal from any gene
+(<code>AnnotatePeaks()</code>), which distal peaks actually correlate
+with a promoter’s activity (<code>RunCicero()</code>), which motif
+matches show physical binding evidence rather than just sequence
+similarity (<code>RunTFFootprinting()</code>), and which stitched
+clusters of enhancers are unusually active master regulatory loci
+(<code>CallSuperEnhancers()</code>).</p>
+<div id="peak-classification-annotatepeaks" class="section level3">
+<h3>12.1 Peak Classification — <code>AnnotatePeaks()</code></h3>
+<p>The foundation piece. Classifies every peak using the gene annotation
+already attached to the <code>ChromatinAssay</code> (set by
+<code>CreateATACObjects()</code>’s <code>genome</code> argument) – no
+extra database needed:</p>
+<div class="sourceCode" id="cb23"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb23-1"><a href="#cb23-1" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">AnnotatePeaks</span>(combined)</span>
+<span id="cb23-2"><a href="#cb23-2" tabindex="-1"></a><span class="fu">table</span>(combined<span class="sc">@</span>misc<span class="sc">$</span>peak_annotation<span class="sc">$</span>peak_type)</span>
+<span id="cb23-3"><a href="#cb23-3" tabindex="-1"></a><span class="co">#&gt;            distal            exonic          intronic promoter_proximal</span></span>
+<span id="cb23-4"><a href="#cb23-4" tabindex="-1"></a><span class="co">#&gt;             18204              2891              9450              4108</span></span>
+<span id="cb23-5"><a href="#cb23-5" tabindex="-1"></a></span>
+<span id="cb23-6"><a href="#cb23-6" tabindex="-1"></a>enhancer_peaks <span class="ot">&lt;-</span> <span class="fu">rownames</span>(combined<span class="sc">@</span>misc<span class="sc">$</span>peak_annotation)[</span>
+<span id="cb23-7"><a href="#cb23-7" tabindex="-1"></a>  combined<span class="sc">@</span>misc<span class="sc">$</span>peak_annotation<span class="sc">$</span>is_enhancer]</span></code></pre></div>
+<p>A fuller genomic-feature breakdown (5’UTR, 3’UTR, downstream) is
+available via <code>method = &quot;chipseeker&quot;</code> if you have a matching
+<code>TxDb</code> package installed.</p>
+</div>
+<div id="co-accessibility-runcicero" class="section level3">
+<h3>12.2 Co-Accessibility — <code>RunCicero()</code></h3>
+<p>A second, RNA-independent line of evidence for enhancer-promoter
+pairs: which peaks tend to be open together across cells, regardless of
+any linked gene’s expression. Needs a genome size table (chromosome name
++ length) matching your build:</p>
+<div class="sourceCode" id="cb24"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb24-1"><a href="#cb24-1" tabindex="-1"></a>mm10_sizes <span class="ot">&lt;-</span> <span class="fu">data.frame</span>(</span>
+<span id="cb24-2"><a href="#cb24-2" tabindex="-1"></a>  <span class="at">V1 =</span> <span class="fu">names</span>(GenomeInfoDb<span class="sc">::</span><span class="fu">seqlengths</span>(BSgenome.Mmusculus.UCSC.mm10<span class="sc">::</span>BSgenome.Mmusculus.UCSC.mm10)),</span>
+<span id="cb24-3"><a href="#cb24-3" tabindex="-1"></a>  <span class="at">V2 =</span> GenomeInfoDb<span class="sc">::</span><span class="fu">seqlengths</span>(BSgenome.Mmusculus.UCSC.mm10<span class="sc">::</span>BSgenome.Mmusculus.UCSC.mm10)</span>
+<span id="cb24-4"><a href="#cb24-4" tabindex="-1"></a>)</span>
+<span id="cb24-5"><a href="#cb24-5" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">RunCicero</span>(combined, <span class="at">genome_size =</span> mm10_sizes)</span>
+<span id="cb24-6"><a href="#cb24-6" tabindex="-1"></a></span>
+<span id="cb24-7"><a href="#cb24-7" tabindex="-1"></a>combined<span class="sc">@</span>misc<span class="sc">$</span>cicero<span class="sc">$</span>connections            <span class="co"># full Peak1/Peak2/coaccess table</span></span>
+<span id="cb24-8"><a href="#cb24-8" tabindex="-1"></a><span class="fu">head</span>(combined<span class="sc">@</span>misc<span class="sc">$</span>cicero<span class="sc">$</span>enhancer_promoter_links)  <span class="co"># resolved via §12.1&#39;s peak_annotation</span></span></code></pre></div>
+</div>
+<div id="tf-footprinting-runtffootprinting" class="section level3">
+<h3>12.3 TF Footprinting — <code>RunTFFootprinting()</code></h3>
+<p>Motif enrichment (§8) tells you a region’s DNA sequence matches a
+TF’s motif; footprinting looks at the actual Tn5 insertion pattern
+<em>within</em> that region for the dip a bound protein leaves behind –
+meaningfully stronger evidence of direct binding, at the cost of needing
+more reads and being slower, hence <code>motifs</code> is required
+rather than defaulting to “every motif”:</p>
+<div class="sourceCode" id="cb25"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb25-1"><a href="#cb25-1" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">RunTFFootprinting</span>(</span>
+<span id="cb25-2"><a href="#cb25-2" tabindex="-1"></a>  combined,</span>
+<span id="cb25-3"><a href="#cb25-3" tabindex="-1"></a>  <span class="at">motifs =</span> <span class="st">&quot;MA0139.1&quot;</span>,   <span class="co"># CTCF, e.g. -- pick TFs you actually care about</span></span>
+<span id="cb25-4"><a href="#cb25-4" tabindex="-1"></a>  <span class="at">genome =</span> BSgenome.Mmusculus.UCSC.mm10<span class="sc">::</span>BSgenome.Mmusculus.UCSC.mm10</span>
+<span id="cb25-5"><a href="#cb25-5" tabindex="-1"></a>)</span>
+<span id="cb25-6"><a href="#cb25-6" tabindex="-1"></a>combined<span class="sc">@</span>misc<span class="sc">$</span>footprint_plot</span></code></pre></div>
+</div>
+<div id="super-enhancers-callsuperenhancers" class="section level3">
+<h3>12.4 Super-Enhancers — <code>CallSuperEnhancers()</code></h3>
+<p>ROSE-style stitching of nearby peaks into candidate regions per cell
+type, ranked by pseudobulk signal to find the small set that stand out
+as unusually large and active – classic master-regulatory-locus calling,
+adapted from bulk H3K27ac to per-cell-type ATAC signal:</p>
+<div class="sourceCode" id="cb26"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb26-1"><a href="#cb26-1" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">CallSuperEnhancers</span>(combined, <span class="at">cluster_col =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
+<span id="cb26-2"><a href="#cb26-2" tabindex="-1"></a>combined<span class="sc">@</span>misc<span class="sc">$</span>super_enhancers[[<span class="st">&quot;Hepatocyte&quot;</span>]]<span class="sc">$</span>plot</span>
+<span id="cb26-3"><a href="#cb26-3" tabindex="-1"></a>se <span class="ot">&lt;-</span> combined<span class="sc">@</span>misc<span class="sc">$</span>super_enhancers[[<span class="st">&quot;Hepatocyte&quot;</span>]]<span class="sc">$</span>table</span>
+<span id="cb26-4"><a href="#cb26-4" tabindex="-1"></a><span class="fu">subset</span>(se, is_super_enhancer)</span></code></pre></div>
+<p>Excludes promoter-proximal peaks before stitching by default (using
+§12.1’s annotation) – ROSE’s own convention, since promoter signal at
+highly-expressed genes would otherwise dominate the ranking.</p>
+<hr />
+</div>
+</div>
+<div id="gene-regulatory-networks-runscenic-runeregulons" class="section level2">
+<h2>13. Gene Regulatory Networks — <code>RunSCENIC()</code> /
+<code>RunERegulons()</code></h2>
+<p><code>RunSCENIC()</code> infers RNA-only transcription-factor
+regulons (GENIE3/GRNBoost2 co-expression, optionally pruned by
+RcisTarget motif enrichment, scored per cell via AUCell):</p>
+<div class="sourceCode" id="cb27"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb27-1"><a href="#cb27-1" tabindex="-1"></a>mouse_tfs <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">&quot;Cebpa&quot;</span>, <span class="st">&quot;Hnf4a&quot;</span>, <span class="st">&quot;Foxa2&quot;</span>, <span class="st">&quot;Stat1&quot;</span>, <span class="st">&quot;Ctcf&quot;</span>)   <span class="co"># your own curated TF list</span></span>
+<span id="cb27-2"><a href="#cb27-2" tabindex="-1"></a></span>
+<span id="cb27-3"><a href="#cb27-3" tabindex="-1"></a>combined_rna <span class="ot">&lt;-</span> <span class="fu">RunSCENIC</span>(combined_rna, <span class="at">tf_list =</span> mouse_tfs)</span>
+<span id="cb27-4"><a href="#cb27-4" tabindex="-1"></a>combined_rna<span class="sc">@</span>misc<span class="sc">$</span>scenic<span class="sc">$</span>regulons[[<span class="st">&quot;Hnf4a&quot;</span>]]</span>
+<span id="cb27-5"><a href="#cb27-5" tabindex="-1"></a><span class="fu">FeaturePlot</span>(combined_rna, <span class="at">features =</span> <span class="st">&quot;Hnf4a_regulon_aucell&quot;</span>)</span></code></pre></div>
+<p><code>RunERegulons()</code> extends this with the region-level
+evidence SCENIC+ adds: a TF motif match in a peak (§8/§12.3) that peak
+is itself linked to (§11) – TF -&gt; peak -&gt; gene, not just TF -&gt;
+gene. The default <code>method = &quot;lite&quot;</code> assembles this purely in
+R from functions you’ve already run:</p>
+<div class="sourceCode" id="cb28"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">RunERegulons</span>(combined)   <span class="co"># requires §11 + §8&#39;s motif scan already run</span></span>
+<span id="cb28-2"><a href="#cb28-2" tabindex="-1"></a>combined<span class="sc">@</span>misc<span class="sc">$</span>eregulons<span class="sc">$</span>eregulons[[<span class="st">&quot;Ctcf&quot;</span>]]</span>
+<span id="cb28-3"><a href="#cb28-3" tabindex="-1"></a><span class="fu">FeaturePlot</span>(combined, <span class="at">features =</span> <span class="st">&quot;Ctcf_eregulon_aucell&quot;</span>)</span></code></pre></div>
+<p>A <code>method = &quot;scenicplus&quot;</code> option exists for the real
+Python <code>scenicplus</code> pipeline, but it is honestly limited:
+that pipeline is multiple notebook stages (<code>pycisTopic</code> -&gt;
+<code>pycistarget</code> -&gt; SCENIC+ itself), not one callable
+function, so without a <code>python_driver</code> you supply yourself it
+only prepares the input files (<code>.h5ad</code> + fragments path)
+rather than pretending to run the whole thing.</p>
+<hr />
+</div>
+<div id="joint-rnaatac-integration-integratemodalities" class="section level2">
+<h2>14. Joint RNA+ATAC Integration —
+<code>IntegrateModalities()</code></h2>
+<p>For multiome data (matched RNA + ATAC per cell),
+<code>IntegrateModalities()</code> wraps Seurat’s
+weighted-nearest-neighbor (WNN) workflow to combine both modalities’ own
+reductions into one joint neighbor graph and UMAP, auto-detecting each
+assay’s reduction (LSI dims start at 2, skipping the depth-dominated
+first component, same as §4’s advice):</p>
+<div class="sourceCode" id="cb29"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb29-1"><a href="#cb29-1" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">IntegrateModalities</span>(combined, <span class="at">assays =</span> <span class="fu">c</span>(<span class="st">&quot;RNA&quot;</span>, <span class="st">&quot;ATAC&quot;</span>))</span>
+<span id="cb29-2"><a href="#cb29-2" tabindex="-1"></a><span class="fu">DimPlot</span>(combined, <span class="at">reduction =</span> <span class="st">&quot;wnn.umap&quot;</span>, <span class="at">group.by =</span> <span class="st">&quot;cell_type&quot;</span>)</span></code></pre></div>
+<p>Use this before clustering when you want cell identities informed by
+both modalities at once, rather than clustering on RNA or ATAC
+alone.</p>
 <hr />
 </div>
 <div id="tips-specific-to-atac-data" class="section level2">
-<h2>12. Tips Specific to ATAC Data</h2>
+<h2>15. Tips Specific to ATAC Data</h2>
 <p><strong><code>CreateATACObjects()</code>/<code>CreateATACObjectsFilter()</code>
 support <code>genome = &quot;mm10&quot;</code> (default) or
 <code>&quot;hg38&quot;</code>.</strong> Each requires only the matching
@@ -886,11 +1048,27 @@ the first place.</p>
 work on ATAC metadata columns too.</strong> They don’t hardcode RNA
 metric names – point <code>metadata_cols</code> at whatever QC columns
 your object actually has.</p>
+<p><strong><code>AnnotatePeaks()</code>’s default
+<code>method = &quot;signac&quot;</code> needs no extra package</strong>, but it
+does need a gene annotation already attached to the
+<code>ChromatinAssay</code> – which
+<code>CreateATACObjects()</code>/<code>CreateATACObjectsFilter()</code>
+set for you via their <code>genome</code> argument. Building a
+<code>ChromatinAssay</code> by hand (per the note at the top of this
+vignette) means setting
+<code>Signac::Annotation(obj[[&quot;ATAC&quot;]]) &lt;- ...</code> yourself
+first.</p>
+<p><strong><code>RunERegulons()</code>’s default
+<code>method = &quot;lite&quot;</code> is a simplified approximation of real
+SCENIC+</strong>, not a re-implementation of its
+topic-modeling/<code>pycistarget</code> pipeline – treat its eRegulons
+as a fast first pass, not a substitute for the real thing if you need
+publication-grade regulon calls.</p>
 <hr />
 </div>
 <div id="session-info" class="section level2">
-<h2>13. Session Info</h2>
-<div class="sourceCode" id="cb22"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb22-1"><a href="#cb22-1" tabindex="-1"></a><span class="fu">sessionInfo</span>()</span></code></pre></div>
+<h2>16. Session Info</h2>
+<div class="sourceCode" id="cb30"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a><span class="fu">sessionInfo</span>()</span></code></pre></div>
 <p>Key packages used in this vignette:</p>
 <table>
 <colgroup>

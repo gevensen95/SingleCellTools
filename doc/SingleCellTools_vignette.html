@@ -412,7 +412,13 @@ Multi-Panel QC Overview — <code>PlotQCMetrics()</code></a></li>
 <li><a href="#id_8-cell-cell-communication--runliana">Cell-Cell
 Communication — <code>RunLIANA()</code></a></li>
 <li><a href="#id_9-trajectory-analysis--pseudotimewrapper">Trajectory
-Analysis — <code>PseudotimeWrapper()</code></a></li>
+Analysis — <code>PseudotimeWrapper()</code></a>
+<ul>
+<li>9.1 <a href="#id_91-differential-expression-along-pseudotime--runtradeseqde">Differential
+Expression Along Pseudotime — <code>RunTradeSeqDE()</code></a></li>
+<li>9.2 <a href="#id_92-rna-velocity--runrnavelocity">RNA Velocity —
+<code>RunRNAVelocity()</code></a></li>
+</ul></li>
 <li><a href="#id_10-integration-quality--batcheffectqc">Integration
 Quality — <code>BatchEffectQC()</code></a></li>
 <li><a href="#id_11-visualization--plotfeaturedensity">Visualization —
@@ -436,6 +442,15 @@ Co-expression — <code>NicheCoExpress()</code></a></li>
 Plot — <code>NicheCoExpressEstimationPlot()</code></a></li>
 <li>12.8 <a href="#id_128-visium-deconvolution--runrctd">Visium
 Deconvolution — <code>RunRCTD()</code></a></li>
+<li>12.9 <a href="#id_129-deconvolution-alternatives--runcard--runspotlight">Deconvolution
+Alternatives — <code>RunCARD()</code> /
+<code>RunSPOTlight()</code></a></li>
+<li>12.10 <a href="#id_1210-comparing-deconvolution-methods--comparedeconvolution">Comparing
+Deconvolution Methods — <code>CompareDeconvolution()</code></a></li>
+<li>12.11 <a href="#id_1211-spatial-autocorrelation--spatialautocorrelation">Spatial
+Autocorrelation — <code>SpatialAutocorrelation()</code></a></li>
+<li>12.12 <a href="#id_1212-serial-section-alignment--alignspatialsamples">Serial-Section
+Alignment — <code>AlignSpatialSamples()</code></a></li>
 </ul></li>
 <li><a href="#id_13-scatac-seq--createatacobjects">scATAC-seq —
 <code>CreateATACObjects()</code></a></li>
@@ -459,9 +474,20 @@ Assays</a></li>
 Tools</a></li>
 <li>16.5 <a href="#id_165-go-term-children">GO Term Children</a></li>
 </ul></li>
-<li><a href="#id_17-tips-and-common-pitfalls">Tips and Common
+<li><a href="#id_17-single-cell-gene-set-enrichment--runsinglecellgsea--fetchgenesets--runpathwayenrichment">Single-Cell
+Gene Set Enrichment — <code>RunSingleCellGSEA()</code> /
+<code>FetchGeneSets()</code> /
+<code>RunPathwayEnrichment()</code></a></li>
+<li><a href="#id_18-copy-number-and-clonal-analysis--infercnvwrapper--runnumbat">Copy-Number
+and Clonal Analysis — <code>InferCNVWrapper()</code> /
+<code>RunNumbat()</code></a></li>
+<li><a href="#id_19-hashtag-demultiplexing--demultiplexhashtags">Hashtag
+Demultiplexing — <code>DemultiplexHashtags()</code></a></li>
+<li><a href="#id_20-one-shot-clustering-pipeline--runstandardpipeline">One-Shot
+Clustering Pipeline — <code>RunStandardPipeline()</code></a></li>
+<li><a href="#id_21-tips-and-common-pitfalls">Tips and Common
 Pitfalls</a></li>
-<li><a href="#id_18-session-info">Session Info</a></li>
+<li><a href="#id_22-session-info">Session Info</a></li>
 </ol>
 <hr />
 </div>
@@ -1513,10 +1539,20 @@ more control over intermediate QC decisions.</p>
 <div id="generateqcreport" class="section level3">
 <h3>5.1 <code>GenerateQCReport()</code></h3>
 <p>Produces a self-contained HTML report of per-sample QC — per-metric
-distributions, log-skew-aware transformation, spatial QC when
-applicable, doublet call summaries — plus a table of <strong>recommended
-filter cutoffs</strong> built from
-<code>median ± mad_multiplier × MAD</code> per (sample, metric).</p>
+distributions, log-skew-aware transformation, doublet call summaries,
+and, where the data supports it, spatial QC maps, binned tile maps and a
+map of which cells fall outside the suggested cutoffs — plus a table of
+<strong>recommended filter cutoffs</strong> built from
+<code>median ± mad_multiplier × MAD</code> per (sample, metric). The
+report opens with a sidebar listing every section.</p>
+<p>Two metrics are derived automatically when the data allows.
+<code>percent.blank</code> is the share of a cell’s counts coming from
+negative-control probes (MERFISH <code>Blank-*</code>, Xenium
+<code>NegControlProbe_*</code>); finding any also means they are
+inflating <code>nCount</code> and everything computed from it, and the
+function says so. <code>transcripts_per_volume</code> is
+<code>nCount</code> over segmented cell volume, which separates a
+genuinely small cell from a large badly imaged one.</p>
 <div class="sourceCode" id="cb42"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb42-1"><a href="#cb42-1" tabindex="-1"></a><span class="fu">GenerateQCReport</span>(</span>
 <span id="cb42-2"><a href="#cb42-2" tabindex="-1"></a>  sample_list,</span>
 <span id="cb42-3"><a href="#cb42-3" tabindex="-1"></a>  <span class="at">output_file   =</span> <span class="st">&quot;qc/qc_report.html&quot;</span>,</span>
@@ -1789,39 +1825,86 @@ rankings — more robust than any single method.</p>
 </div>
 <div id="trajectory-analysis-pseudotimewrapper" class="section level2">
 <h2>9. Trajectory Analysis — <code>PseudotimeWrapper()</code></h2>
-<p>Slingshot wrapper for pseudotime inference. Fits lineage curves
-through the specified reduction using cluster labels as anchors, writes
-one metadata column per detected lineage.</p>
+<p>Fits a pseudotemporal ordering of cells via one of three backends
+(<code>method = c(&quot;slingshot&quot;, &quot;monocle3&quot;, &quot;destiny&quot;)</code>), all
+writing the same standardized <code>obj@misc$pseudotime</code> structure
+so downstream tools don’t care which one produced it.
+<code>&quot;slingshot&quot;</code> (default) fits lineage curves through the
+specified reduction using cluster labels as anchors and handles
+branching natively:</p>
 <div class="sourceCode" id="cb57"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb57-1"><a href="#cb57-1" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">PseudotimeWrapper</span>(</span>
 <span id="cb57-2"><a href="#cb57-2" tabindex="-1"></a>  integrated,</span>
-<span id="cb57-3"><a href="#cb57-3" tabindex="-1"></a>  <span class="at">reduction     =</span> <span class="st">&quot;umap&quot;</span>,</span>
-<span id="cb57-4"><a href="#cb57-4" tabindex="-1"></a>  <span class="at">dims          =</span> <span class="dv">2</span>,</span>
-<span id="cb57-5"><a href="#cb57-5" tabindex="-1"></a>  <span class="at">cluster_col   =</span> <span class="st">&quot;seurat_clusters&quot;</span>,</span>
-<span id="cb57-6"><a href="#cb57-6" tabindex="-1"></a>  <span class="at">start_cluster =</span> <span class="st">&quot;3&quot;</span>,             <span class="co"># optional root</span></span>
-<span id="cb57-7"><a href="#cb57-7" tabindex="-1"></a>  <span class="at">prefix        =</span> <span class="st">&quot;slingshot&quot;</span></span>
-<span id="cb57-8"><a href="#cb57-8" tabindex="-1"></a>)</span>
-<span id="cb57-9"><a href="#cb57-9" tabindex="-1"></a><span class="co"># New columns: slingshot_Lineage1, slingshot_Lineage2, ...</span></span>
-<span id="cb57-10"><a href="#cb57-10" tabindex="-1"></a><span class="fu">FeaturePlot</span>(integrated, <span class="at">features =</span> <span class="st">&quot;slingshot_Lineage1&quot;</span>)</span>
-<span id="cb57-11"><a href="#cb57-11" tabindex="-1"></a></span>
-<span id="cb57-12"><a href="#cb57-12" tabindex="-1"></a><span class="co"># The SlingshotDataSet itself, for downstream analysis</span></span>
-<span id="cb57-13"><a href="#cb57-13" tabindex="-1"></a>sds <span class="ot">&lt;-</span> integrated<span class="sc">@</span>misc<span class="sc">$</span>slingshot</span></code></pre></div>
+<span id="cb57-3"><a href="#cb57-3" tabindex="-1"></a>  <span class="at">method        =</span> <span class="st">&quot;slingshot&quot;</span>,</span>
+<span id="cb57-4"><a href="#cb57-4" tabindex="-1"></a>  <span class="at">reduction     =</span> <span class="st">&quot;umap&quot;</span>,</span>
+<span id="cb57-5"><a href="#cb57-5" tabindex="-1"></a>  <span class="at">dims          =</span> <span class="dv">2</span>,</span>
+<span id="cb57-6"><a href="#cb57-6" tabindex="-1"></a>  <span class="at">cluster_col   =</span> <span class="st">&quot;seurat_clusters&quot;</span>,</span>
+<span id="cb57-7"><a href="#cb57-7" tabindex="-1"></a>  <span class="at">start_cluster =</span> <span class="st">&quot;3&quot;</span>,             <span class="co"># optional root</span></span>
+<span id="cb57-8"><a href="#cb57-8" tabindex="-1"></a>  <span class="at">prefix        =</span> <span class="st">&quot;slingshot&quot;</span></span>
+<span id="cb57-9"><a href="#cb57-9" tabindex="-1"></a>)</span>
+<span id="cb57-10"><a href="#cb57-10" tabindex="-1"></a><span class="co"># New columns: slingshot_Lineage1, slingshot_Lineage2, ...</span></span>
+<span id="cb57-11"><a href="#cb57-11" tabindex="-1"></a><span class="fu">FeaturePlot</span>(integrated, <span class="at">features =</span> <span class="st">&quot;slingshot_Lineage1&quot;</span>)</span>
+<span id="cb57-12"><a href="#cb57-12" tabindex="-1"></a></span>
+<span id="cb57-13"><a href="#cb57-13" tabindex="-1"></a><span class="co"># The SlingshotDataSet itself, for downstream analysis</span></span>
+<span id="cb57-14"><a href="#cb57-14" tabindex="-1"></a>sds <span class="ot">&lt;-</span> integrated<span class="sc">@</span>misc<span class="sc">$</span>slingshot</span></code></pre></div>
+<p><code>method = &quot;monocle3&quot;</code> learns a principal graph over the
+embedding instead (handles branching structurally, but this wrapper
+reports one combined pseudotime column rather than per-branch curves)
+and <code>method = &quot;destiny&quot;</code> computes diffusion pseudotime on a
+diffusion map (lightweight, best for simple continuous trajectories
+without complex branching) – swap <code>method</code> and everything
+downstream in this section keeps working unchanged, since all three
+write the same <code>obj@misc$pseudotime</code> shape:</p>
+<div class="sourceCode" id="cb58"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb58-1"><a href="#cb58-1" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">PseudotimeWrapper</span>(integrated, <span class="at">method =</span> <span class="st">&quot;monocle3&quot;</span>, <span class="at">start_cluster =</span> <span class="st">&quot;3&quot;</span>)</span>
+<span id="cb58-2"><a href="#cb58-2" tabindex="-1"></a><span class="co"># or: PseudotimeWrapper(integrated, method = &quot;destiny&quot;)</span></span></code></pre></div>
+<div id="differential-expression-along-pseudotime-runtradeseqde" class="section level3">
+<h3>9.1 Differential Expression Along Pseudotime —
+<code>RunTradeSeqDE()</code></h3>
+<p>Consumes <code>obj@misc$pseudotime</code> directly – no extra
+plumbing needed after any of the three methods above – and fits a GAM
+per gene along pseudotime via <code>tradeSeq</code>, testing whether
+expression changes significantly across it:</p>
+<div class="sourceCode" id="cb59"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb59-1"><a href="#cb59-1" tabindex="-1"></a>de <span class="ot">&lt;-</span> <span class="fu">RunTradeSeqDE</span>(integrated, <span class="at">test =</span> <span class="fu">c</span>(<span class="st">&quot;associationTest&quot;</span>, <span class="st">&quot;startVsEndTest&quot;</span>))</span>
+<span id="cb59-2"><a href="#cb59-2" tabindex="-1"></a>de<span class="sc">$</span>results<span class="sc">$</span>associationTest       <span class="co"># per-gene test statistic + p-value/padj</span></span>
+<span id="cb59-3"><a href="#cb59-3" tabindex="-1"></a>de<span class="sc">$</span>sce                            <span class="co"># the underlying SingleCellExperiment + fitted GAMs</span></span></code></pre></div>
+<p>Unlike most functions in this package, <code>RunTradeSeqDE()</code>
+returns a bare list (<code>list(sce, results)</code>) rather than
+mutating <code>integrated</code> – there’s no natural per-cell or
+per-gene metadata column for a pseudotime-DE result to attach to.</p>
+</div>
+<div id="rna-velocity-runrnavelocity" class="section level3">
+<h3>9.2 RNA Velocity — <code>RunRNAVelocity()</code></h3>
+<p>A different kind of trajectory signal: per-cell transcriptional
+<em>direction</em>, estimated from spliced/unspliced read counts (a
+<code>.loom</code> file from <code>velocyto</code>,
+<code>kb-python</code>, or STARsolo’s
+<code>--soloFeatures Velocyto</code> output) rather than from an
+embedding + cluster labels. <code>method = &quot;scvelo&quot;</code> (default, via
+<code>reticulate</code>) supports dynamical-mode latent time;
+<code>method = &quot;velocyto.R&quot;</code> needs no Python at all:</p>
+<div class="sourceCode" id="cb60"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb60-1"><a href="#cb60-1" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">RunRNAVelocity</span>(integrated, <span class="at">loom_file =</span> <span class="st">&quot;sample.loom&quot;</span>, <span class="at">mode =</span> <span class="st">&quot;dynamical&quot;</span>)</span>
+<span id="cb60-2"><a href="#cb60-2" tabindex="-1"></a><span class="fu">FeaturePlot</span>(integrated, <span class="at">features =</span> <span class="st">&quot;velocity_latent_time&quot;</span>)</span>
+<span id="cb60-3"><a href="#cb60-3" tabindex="-1"></a><span class="co"># integrated@misc$velocity$h5ad -- open in Python for scv.pl.velocity_embedding_stream()</span></span>
+<span id="cb60-4"><a href="#cb60-4" tabindex="-1"></a></span>
+<span id="cb60-5"><a href="#cb60-5" tabindex="-1"></a><span class="co"># No Python available</span></span>
+<span id="cb60-6"><a href="#cb60-6" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">RunRNAVelocity</span>(integrated, <span class="at">loom_file =</span> <span class="st">&quot;sample.loom&quot;</span>, <span class="at">method =</span> <span class="st">&quot;velocyto.R&quot;</span>)</span></code></pre></div>
 <hr />
+</div>
 </div>
 <div id="integration-quality-batcheffectqc" class="section level2">
 <h2>10. Integration Quality — <code>BatchEffectQC()</code></h2>
 <p>Quantifies how well integration has mixed batches while preserving
 biological structure. Meant for pre-vs-post integration comparison.</p>
-<div class="sourceCode" id="cb58"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb58-1"><a href="#cb58-1" tabindex="-1"></a>pre  <span class="ot">&lt;-</span> <span class="fu">BatchEffectQC</span>(integrated, <span class="at">reduction =</span> <span class="st">&quot;pca&quot;</span>,</span>
-<span id="cb58-2"><a href="#cb58-2" tabindex="-1"></a>                      <span class="at">batch_col    =</span> <span class="st">&quot;orig.ident&quot;</span>,</span>
-<span id="cb58-3"><a href="#cb58-3" tabindex="-1"></a>                      <span class="at">celltype_col =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
-<span id="cb58-4"><a href="#cb58-4" tabindex="-1"></a>post <span class="ot">&lt;-</span> <span class="fu">BatchEffectQC</span>(integrated, <span class="at">reduction =</span> <span class="st">&quot;harmony&quot;</span>,</span>
-<span id="cb58-5"><a href="#cb58-5" tabindex="-1"></a>                      <span class="at">batch_col    =</span> <span class="st">&quot;orig.ident&quot;</span>,</span>
-<span id="cb58-6"><a href="#cb58-6" tabindex="-1"></a>                      <span class="at">celltype_col =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
-<span id="cb58-7"><a href="#cb58-7" tabindex="-1"></a></span>
-<span id="cb58-8"><a href="#cb58-8" tabindex="-1"></a><span class="fu">rbind</span>(pre<span class="sc">$</span>summary, post<span class="sc">$</span>summary)</span>
-<span id="cb58-9"><a href="#cb58-9" tabindex="-1"></a><span class="co">#      batch_asw celltype_asw knn_mixing knn_purity ...</span></span>
-<span id="cb58-10"><a href="#cb58-10" tabindex="-1"></a><span class="co"># pre       0.32          0.28       0.61       0.72</span></span>
-<span id="cb58-11"><a href="#cb58-11" tabindex="-1"></a><span class="co"># post      0.04          0.35       0.94       0.78</span></span></code></pre></div>
+<div class="sourceCode" id="cb61"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb61-1"><a href="#cb61-1" tabindex="-1"></a>pre  <span class="ot">&lt;-</span> <span class="fu">BatchEffectQC</span>(integrated, <span class="at">reduction =</span> <span class="st">&quot;pca&quot;</span>,</span>
+<span id="cb61-2"><a href="#cb61-2" tabindex="-1"></a>                      <span class="at">batch_col    =</span> <span class="st">&quot;orig.ident&quot;</span>,</span>
+<span id="cb61-3"><a href="#cb61-3" tabindex="-1"></a>                      <span class="at">celltype_col =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
+<span id="cb61-4"><a href="#cb61-4" tabindex="-1"></a>post <span class="ot">&lt;-</span> <span class="fu">BatchEffectQC</span>(integrated, <span class="at">reduction =</span> <span class="st">&quot;harmony&quot;</span>,</span>
+<span id="cb61-5"><a href="#cb61-5" tabindex="-1"></a>                      <span class="at">batch_col    =</span> <span class="st">&quot;orig.ident&quot;</span>,</span>
+<span id="cb61-6"><a href="#cb61-6" tabindex="-1"></a>                      <span class="at">celltype_col =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
+<span id="cb61-7"><a href="#cb61-7" tabindex="-1"></a></span>
+<span id="cb61-8"><a href="#cb61-8" tabindex="-1"></a><span class="fu">rbind</span>(pre<span class="sc">$</span>summary, post<span class="sc">$</span>summary)</span>
+<span id="cb61-9"><a href="#cb61-9" tabindex="-1"></a><span class="co">#      batch_asw celltype_asw knn_mixing knn_purity ...</span></span>
+<span id="cb61-10"><a href="#cb61-10" tabindex="-1"></a><span class="co"># pre       0.32          0.28       0.61       0.72</span></span>
+<span id="cb61-11"><a href="#cb61-11" tabindex="-1"></a><span class="co"># post      0.04          0.35       0.94       0.78</span></span></code></pre></div>
 <p>Interpretation:</p>
 <ul>
 <li><code>batch_asw</code> closer to 0 = better mixing.</li>
@@ -1839,17 +1922,17 @@ when <code>celltype_col</code> is set.</p>
 <h2>11. Visualization — <code>PlotFeatureDensity()</code></h2>
 <p>Nebulosa-style weighted 2D KDE on any reduction. Much more readable
 than <code>FeaturePlot</code> for sparse markers or module scores.</p>
-<div class="sourceCode" id="cb59"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb59-1"><a href="#cb59-1" tabindex="-1"></a><span class="fu">PlotFeatureDensity</span>(</span>
-<span id="cb59-2"><a href="#cb59-2" tabindex="-1"></a>  integrated,</span>
-<span id="cb59-3"><a href="#cb59-3" tabindex="-1"></a>  <span class="at">features  =</span> <span class="fu">c</span>(<span class="st">&quot;CD3D&quot;</span>, <span class="st">&quot;CD4&quot;</span>, <span class="st">&quot;CD8A&quot;</span>),</span>
-<span id="cb59-4"><a href="#cb59-4" tabindex="-1"></a>  <span class="at">reduction =</span> <span class="st">&quot;umap&quot;</span></span>
-<span id="cb59-5"><a href="#cb59-5" tabindex="-1"></a>)</span>
-<span id="cb59-6"><a href="#cb59-6" tabindex="-1"></a></span>
-<span id="cb59-7"><a href="#cb59-7" tabindex="-1"></a><span class="co"># Joint co-expression panel</span></span>
-<span id="cb59-8"><a href="#cb59-8" tabindex="-1"></a><span class="fu">PlotFeatureDensity</span>(integrated, <span class="at">features =</span> <span class="fu">c</span>(<span class="st">&quot;CD3D&quot;</span>, <span class="st">&quot;CD4&quot;</span>), <span class="at">joint =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb59-9"><a href="#cb59-9" tabindex="-1"></a></span>
-<span id="cb59-10"><a href="#cb59-10" tabindex="-1"></a><span class="co"># From a metadata column (e.g. a module score)</span></span>
-<span id="cb59-11"><a href="#cb59-11" tabindex="-1"></a><span class="fu">PlotFeatureDensity</span>(integrated, <span class="at">features =</span> <span class="st">&quot;module_score_Bcell&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb62"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb62-1"><a href="#cb62-1" tabindex="-1"></a><span class="fu">PlotFeatureDensity</span>(</span>
+<span id="cb62-2"><a href="#cb62-2" tabindex="-1"></a>  integrated,</span>
+<span id="cb62-3"><a href="#cb62-3" tabindex="-1"></a>  <span class="at">features  =</span> <span class="fu">c</span>(<span class="st">&quot;CD3D&quot;</span>, <span class="st">&quot;CD4&quot;</span>, <span class="st">&quot;CD8A&quot;</span>),</span>
+<span id="cb62-4"><a href="#cb62-4" tabindex="-1"></a>  <span class="at">reduction =</span> <span class="st">&quot;umap&quot;</span></span>
+<span id="cb62-5"><a href="#cb62-5" tabindex="-1"></a>)</span>
+<span id="cb62-6"><a href="#cb62-6" tabindex="-1"></a></span>
+<span id="cb62-7"><a href="#cb62-7" tabindex="-1"></a><span class="co"># Joint co-expression panel</span></span>
+<span id="cb62-8"><a href="#cb62-8" tabindex="-1"></a><span class="fu">PlotFeatureDensity</span>(integrated, <span class="at">features =</span> <span class="fu">c</span>(<span class="st">&quot;CD3D&quot;</span>, <span class="st">&quot;CD4&quot;</span>), <span class="at">joint =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb62-9"><a href="#cb62-9" tabindex="-1"></a></span>
+<span id="cb62-10"><a href="#cb62-10" tabindex="-1"></a><span class="co"># From a metadata column (e.g. a module score)</span></span>
+<span id="cb62-11"><a href="#cb62-11" tabindex="-1"></a><span class="fu">PlotFeatureDensity</span>(integrated, <span class="at">features =</span> <span class="st">&quot;module_score_Bcell&quot;</span>)</span></code></pre></div>
 <p>Uses <code>ks::kde</code> when available, falls back to
 <code>MASS::kde2d</code>.</p>
 <hr />
@@ -1861,25 +1944,25 @@ than <code>FeaturePlot</code> for sparse markers or module scores.</p>
 <code>EdgeDetectionVisium()</code></h3>
 <div id="loading" class="section level4">
 <h4>Loading</h4>
-<div class="sourceCode" id="cb60"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb60-1"><a href="#cb60-1" tabindex="-1"></a>visium_dirs <span class="ot">&lt;-</span> <span class="fu">c</span>(</span>
-<span id="cb60-2"><a href="#cb60-2" tabindex="-1"></a>  <span class="st">&quot;data/visium/sample1/outs&quot;</span>,</span>
-<span id="cb60-3"><a href="#cb60-3" tabindex="-1"></a>  <span class="st">&quot;data/visium/sample2/outs&quot;</span></span>
-<span id="cb60-4"><a href="#cb60-4" tabindex="-1"></a>)</span>
-<span id="cb60-5"><a href="#cb60-5" tabindex="-1"></a></span>
-<span id="cb60-6"><a href="#cb60-6" tabindex="-1"></a>visium_list <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(</span>
-<span id="cb60-7"><a href="#cb60-7" tabindex="-1"></a>  <span class="at">data_dirs    =</span> visium_dirs,</span>
-<span id="cb60-8"><a href="#cb60-8" tabindex="-1"></a>  <span class="at">object_names =</span> <span class="fu">c</span>(<span class="st">&quot;S1&quot;</span>, <span class="st">&quot;S2&quot;</span>)</span>
-<span id="cb60-9"><a href="#cb60-9" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb63"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb63-1"><a href="#cb63-1" tabindex="-1"></a>visium_dirs <span class="ot">&lt;-</span> <span class="fu">c</span>(</span>
+<span id="cb63-2"><a href="#cb63-2" tabindex="-1"></a>  <span class="st">&quot;data/visium/sample1/outs&quot;</span>,</span>
+<span id="cb63-3"><a href="#cb63-3" tabindex="-1"></a>  <span class="st">&quot;data/visium/sample2/outs&quot;</span></span>
+<span id="cb63-4"><a href="#cb63-4" tabindex="-1"></a>)</span>
+<span id="cb63-5"><a href="#cb63-5" tabindex="-1"></a></span>
+<span id="cb63-6"><a href="#cb63-6" tabindex="-1"></a>visium_list <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(</span>
+<span id="cb63-7"><a href="#cb63-7" tabindex="-1"></a>  <span class="at">data_dirs    =</span> visium_dirs,</span>
+<span id="cb63-8"><a href="#cb63-8" tabindex="-1"></a>  <span class="at">object_names =</span> <span class="fu">c</span>(<span class="st">&quot;S1&quot;</span>, <span class="st">&quot;S2&quot;</span>)</span>
+<span id="cb63-9"><a href="#cb63-9" tabindex="-1"></a>)</span></code></pre></div>
 <p>For Visium HD samples specifically
 (<code>hd_bin_size = &quot;002um&quot;</code> can mean 500K+ bins per section),
 pass <code>on_disk = TRUE</code> to move each object’s counts layer to
 an on-disk <code>BPCells</code> matrix once the samples are built – the
 single highest-value spot for this in the package. See <a href="SingleCellTools_vignette_bpcells.md"><code>SingleCellTools_vignette_bpcells.md</code></a>.</p>
-<div class="sourceCode" id="cb61"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb61-1"><a href="#cb61-1" tabindex="-1"></a>visium_hd_list <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(</span>
-<span id="cb61-2"><a href="#cb61-2" tabindex="-1"></a>  <span class="at">data_dirs    =</span> visium_hd_dirs,</span>
-<span id="cb61-3"><a href="#cb61-3" tabindex="-1"></a>  <span class="at">hd_bin_size  =</span> <span class="st">&quot;002um&quot;</span>,</span>
-<span id="cb61-4"><a href="#cb61-4" tabindex="-1"></a>  <span class="at">on_disk      =</span> <span class="cn">TRUE</span></span>
-<span id="cb61-5"><a href="#cb61-5" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb64"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb64-1"><a href="#cb64-1" tabindex="-1"></a>visium_hd_list <span class="ot">&lt;-</span> <span class="fu">CreateVisiumObjects</span>(</span>
+<span id="cb64-2"><a href="#cb64-2" tabindex="-1"></a>  <span class="at">data_dirs    =</span> visium_hd_dirs,</span>
+<span id="cb64-3"><a href="#cb64-3" tabindex="-1"></a>  <span class="at">hd_bin_size  =</span> <span class="st">&quot;002um&quot;</span>,</span>
+<span id="cb64-4"><a href="#cb64-4" tabindex="-1"></a>  <span class="at">on_disk      =</span> <span class="cn">TRUE</span></span>
+<span id="cb64-5"><a href="#cb64-5" tabindex="-1"></a>)</span></code></pre></div>
 </div>
 <div id="edge-detection" class="section level4">
 <h4>Edge detection</h4>
@@ -1887,33 +1970,33 @@ single highest-value spot for this in the package. See <a href="SingleCellTools_
 systematically have abnormal UMI counts and should be removed before
 analysis. <code>EdgeDetectionVisium()</code> runs four iterations of
 nearest-neighbor filtering to identify these spots.</p>
-<div class="sourceCode" id="cb62"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb62-1"><a href="#cb62-1" tabindex="-1"></a><span class="co"># Run on the first sample</span></span>
-<span id="cb62-2"><a href="#cb62-2" tabindex="-1"></a>edge_df <span class="ot">&lt;-</span> <span class="fu">EdgeDetectionVisium</span>(</span>
-<span id="cb62-3"><a href="#cb62-3" tabindex="-1"></a>  <span class="at">coord_path =</span> <span class="st">&quot;data/visium/sample1/outs/spatial&quot;</span>,  <span class="co"># folder containing tissue_positions_list.csv</span></span>
-<span id="cb62-4"><a href="#cb62-4" tabindex="-1"></a>  <span class="at">seurat.obj =</span> visium_list[[<span class="st">&quot;S1&quot;</span>]],   <span class="co"># ensures barcode order matches</span></span>
-<span id="cb62-5"><a href="#cb62-5" tabindex="-1"></a>  <span class="at">search     =</span> <span class="st">&quot;radius&quot;</span>,</span>
-<span id="cb62-6"><a href="#cb62-6" tabindex="-1"></a>  <span class="at">neighbors  =</span> <span class="dv">7</span></span>
-<span id="cb62-7"><a href="#cb62-7" tabindex="-1"></a>)</span>
-<span id="cb62-8"><a href="#cb62-8" tabindex="-1"></a></span>
-<span id="cb62-9"><a href="#cb62-9" tabindex="-1"></a><span class="co"># edge_df has columns: barcode, Filter, Filter2, Filter3, Filter4</span></span>
-<span id="cb62-10"><a href="#cb62-10" tabindex="-1"></a><span class="co"># Each Filter column represents one iteration; Filter4 is the most conservative.</span></span>
-<span id="cb62-11"><a href="#cb62-11" tabindex="-1"></a><span class="fu">head</span>(edge_df[, <span class="fu">c</span>(<span class="st">&quot;barcode&quot;</span>, <span class="st">&quot;Filter&quot;</span>, <span class="st">&quot;Filter4&quot;</span>)])</span></code></pre></div>
+<div class="sourceCode" id="cb65"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb65-1"><a href="#cb65-1" tabindex="-1"></a><span class="co"># Run on the first sample</span></span>
+<span id="cb65-2"><a href="#cb65-2" tabindex="-1"></a>edge_df <span class="ot">&lt;-</span> <span class="fu">EdgeDetectionVisium</span>(</span>
+<span id="cb65-3"><a href="#cb65-3" tabindex="-1"></a>  <span class="at">coord_path =</span> <span class="st">&quot;data/visium/sample1/outs/spatial&quot;</span>,  <span class="co"># folder containing tissue_positions_list.csv</span></span>
+<span id="cb65-4"><a href="#cb65-4" tabindex="-1"></a>  <span class="at">seurat.obj =</span> visium_list[[<span class="st">&quot;S1&quot;</span>]],   <span class="co"># ensures barcode order matches</span></span>
+<span id="cb65-5"><a href="#cb65-5" tabindex="-1"></a>  <span class="at">search     =</span> <span class="st">&quot;radius&quot;</span>,</span>
+<span id="cb65-6"><a href="#cb65-6" tabindex="-1"></a>  <span class="at">neighbors  =</span> <span class="dv">7</span></span>
+<span id="cb65-7"><a href="#cb65-7" tabindex="-1"></a>)</span>
+<span id="cb65-8"><a href="#cb65-8" tabindex="-1"></a></span>
+<span id="cb65-9"><a href="#cb65-9" tabindex="-1"></a><span class="co"># edge_df has columns: barcode, Filter, Filter2, Filter3, Filter4</span></span>
+<span id="cb65-10"><a href="#cb65-10" tabindex="-1"></a><span class="co"># Each Filter column represents one iteration; Filter4 is the most conservative.</span></span>
+<span id="cb65-11"><a href="#cb65-11" tabindex="-1"></a><span class="fu">head</span>(edge_df[, <span class="fu">c</span>(<span class="st">&quot;barcode&quot;</span>, <span class="st">&quot;Filter&quot;</span>, <span class="st">&quot;Filter4&quot;</span>)])</span></code></pre></div>
 <p>Choosing which iteration to use is a judgment call — inspect the
 spatial distribution:</p>
-<div class="sourceCode" id="cb63"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb63-1"><a href="#cb63-1" tabindex="-1"></a><span class="fu">library</span>(Seurat)</span>
-<span id="cb63-2"><a href="#cb63-2" tabindex="-1"></a></span>
-<span id="cb63-3"><a href="#cb63-3" tabindex="-1"></a><span class="co"># Add the filter column to metadata</span></span>
-<span id="cb63-4"><a href="#cb63-4" tabindex="-1"></a>visium_list[[<span class="st">&quot;S1&quot;</span>]] <span class="ot">&lt;-</span> <span class="fu">AddMetaData</span>(</span>
-<span id="cb63-5"><a href="#cb63-5" tabindex="-1"></a>  visium_list[[<span class="st">&quot;S1&quot;</span>]],</span>
-<span id="cb63-6"><a href="#cb63-6" tabindex="-1"></a>  <span class="at">metadata =</span> <span class="fu">setNames</span>(edge_df<span class="sc">$</span>Filter4, edge_df<span class="sc">$</span>barcode),</span>
-<span id="cb63-7"><a href="#cb63-7" tabindex="-1"></a>  <span class="at">col.name =</span> <span class="st">&quot;edge_filter&quot;</span></span>
-<span id="cb63-8"><a href="#cb63-8" tabindex="-1"></a>)</span>
-<span id="cb63-9"><a href="#cb63-9" tabindex="-1"></a></span>
-<span id="cb63-10"><a href="#cb63-10" tabindex="-1"></a><span class="co"># Visualize</span></span>
-<span id="cb63-11"><a href="#cb63-11" tabindex="-1"></a><span class="fu">SpatialDimPlot</span>(visium_list[[<span class="st">&quot;S1&quot;</span>]], <span class="at">group.by =</span> <span class="st">&quot;edge_filter&quot;</span>)</span>
-<span id="cb63-12"><a href="#cb63-12" tabindex="-1"></a></span>
-<span id="cb63-13"><a href="#cb63-13" tabindex="-1"></a><span class="co"># Remove edge spots</span></span>
-<span id="cb63-14"><a href="#cb63-14" tabindex="-1"></a>visium_list[[<span class="st">&quot;S1&quot;</span>]] <span class="ot">&lt;-</span> <span class="fu">subset</span>(visium_list[[<span class="st">&quot;S1&quot;</span>]], edge_filter <span class="sc">==</span> <span class="st">&quot;Keep&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb66"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb66-1"><a href="#cb66-1" tabindex="-1"></a><span class="fu">library</span>(Seurat)</span>
+<span id="cb66-2"><a href="#cb66-2" tabindex="-1"></a></span>
+<span id="cb66-3"><a href="#cb66-3" tabindex="-1"></a><span class="co"># Add the filter column to metadata</span></span>
+<span id="cb66-4"><a href="#cb66-4" tabindex="-1"></a>visium_list[[<span class="st">&quot;S1&quot;</span>]] <span class="ot">&lt;-</span> <span class="fu">AddMetaData</span>(</span>
+<span id="cb66-5"><a href="#cb66-5" tabindex="-1"></a>  visium_list[[<span class="st">&quot;S1&quot;</span>]],</span>
+<span id="cb66-6"><a href="#cb66-6" tabindex="-1"></a>  <span class="at">metadata =</span> <span class="fu">setNames</span>(edge_df<span class="sc">$</span>Filter4, edge_df<span class="sc">$</span>barcode),</span>
+<span id="cb66-7"><a href="#cb66-7" tabindex="-1"></a>  <span class="at">col.name =</span> <span class="st">&quot;edge_filter&quot;</span></span>
+<span id="cb66-8"><a href="#cb66-8" tabindex="-1"></a>)</span>
+<span id="cb66-9"><a href="#cb66-9" tabindex="-1"></a></span>
+<span id="cb66-10"><a href="#cb66-10" tabindex="-1"></a><span class="co"># Visualize</span></span>
+<span id="cb66-11"><a href="#cb66-11" tabindex="-1"></a><span class="fu">SpatialDimPlot</span>(visium_list[[<span class="st">&quot;S1&quot;</span>]], <span class="at">group.by =</span> <span class="st">&quot;edge_filter&quot;</span>)</span>
+<span id="cb66-12"><a href="#cb66-12" tabindex="-1"></a></span>
+<span id="cb66-13"><a href="#cb66-13" tabindex="-1"></a><span class="co"># Remove edge spots</span></span>
+<span id="cb66-14"><a href="#cb66-14" tabindex="-1"></a>visium_list[[<span class="st">&quot;S1&quot;</span>]] <span class="ot">&lt;-</span> <span class="fu">subset</span>(visium_list[[<span class="st">&quot;S1&quot;</span>]], edge_filter <span class="sc">==</span> <span class="st">&quot;Keep&quot;</span>)</span></code></pre></div>
 <blockquote>
 <p><strong>Tip:</strong> Always run <code>EdgeDetectionVisium()</code>
 before <code>MergeSeurat()</code>. Edge spots inflate variance and
@@ -1922,44 +2005,44 @@ distort integration.</p>
 </div>
 <div id="integrating-visium-samples" class="section level4">
 <h4>Integrating Visium samples</h4>
-<div class="sourceCode" id="cb64"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb64-1"><a href="#cb64-1" tabindex="-1"></a>integrated_visium <span class="ot">&lt;-</span> <span class="fu">MergeSeurat</span>(</span>
-<span id="cb64-2"><a href="#cb64-2" tabindex="-1"></a>  <span class="at">seurat_objects     =</span> visium_list,</span>
-<span id="cb64-3"><a href="#cb64-3" tabindex="-1"></a>  <span class="at">spatial            =</span> <span class="st">&quot;Visium&quot;</span>,</span>
-<span id="cb64-4"><a href="#cb64-4" tabindex="-1"></a>  <span class="at">use_SCT            =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb64-5"><a href="#cb64-5" tabindex="-1"></a>  <span class="at">to_regress         =</span> <span class="st">&quot;percent.mt&quot;</span>,</span>
-<span id="cb64-6"><a href="#cb64-6" tabindex="-1"></a>  <span class="at">integration        =</span> <span class="st">&quot;HarmonyIntegration&quot;</span>,</span>
-<span id="cb64-7"><a href="#cb64-7" tabindex="-1"></a>  <span class="at">new_reduction      =</span> <span class="st">&quot;harmony&quot;</span>,</span>
-<span id="cb64-8"><a href="#cb64-8" tabindex="-1"></a>  <span class="at">cluster_resolution =</span> <span class="fl">0.4</span>,</span>
-<span id="cb64-9"><a href="#cb64-9" tabindex="-1"></a>  <span class="at">markers            =</span> <span class="cn">FALSE</span></span>
-<span id="cb64-10"><a href="#cb64-10" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb67"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb67-1"><a href="#cb67-1" tabindex="-1"></a>integrated_visium <span class="ot">&lt;-</span> <span class="fu">MergeSeurat</span>(</span>
+<span id="cb67-2"><a href="#cb67-2" tabindex="-1"></a>  <span class="at">seurat_objects     =</span> visium_list,</span>
+<span id="cb67-3"><a href="#cb67-3" tabindex="-1"></a>  <span class="at">spatial            =</span> <span class="st">&quot;Visium&quot;</span>,</span>
+<span id="cb67-4"><a href="#cb67-4" tabindex="-1"></a>  <span class="at">use_SCT            =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb67-5"><a href="#cb67-5" tabindex="-1"></a>  <span class="at">to_regress         =</span> <span class="st">&quot;percent.mt&quot;</span>,</span>
+<span id="cb67-6"><a href="#cb67-6" tabindex="-1"></a>  <span class="at">integration        =</span> <span class="st">&quot;HarmonyIntegration&quot;</span>,</span>
+<span id="cb67-7"><a href="#cb67-7" tabindex="-1"></a>  <span class="at">new_reduction      =</span> <span class="st">&quot;harmony&quot;</span>,</span>
+<span id="cb67-8"><a href="#cb67-8" tabindex="-1"></a>  <span class="at">cluster_resolution =</span> <span class="fl">0.4</span>,</span>
+<span id="cb67-9"><a href="#cb67-9" tabindex="-1"></a>  <span class="at">markers            =</span> <span class="cn">FALSE</span></span>
+<span id="cb67-10"><a href="#cb67-10" tabindex="-1"></a>)</span></code></pre></div>
 <hr />
 </div>
 </div>
 <div id="xenium-loadxenium2" class="section level3">
 <h3>12.2 Xenium — <code>LoadXenium2()</code></h3>
-<div class="sourceCode" id="cb65"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb65-1"><a href="#cb65-1" tabindex="-1"></a>xenium_list <span class="ot">&lt;-</span> <span class="fu">lapply</span>(</span>
-<span id="cb65-2"><a href="#cb65-2" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">&quot;data/xenium/sample1&quot;</span>, <span class="st">&quot;data/xenium/sample2&quot;</span>),</span>
-<span id="cb65-3"><a href="#cb65-3" tabindex="-1"></a>  LoadXenium2</span>
-<span id="cb65-4"><a href="#cb65-4" tabindex="-1"></a>)</span>
-<span id="cb65-5"><a href="#cb65-5" tabindex="-1"></a><span class="fu">names</span>(xenium_list) <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">&quot;X1&quot;</span>, <span class="st">&quot;X2&quot;</span>)</span>
-<span id="cb65-6"><a href="#cb65-6" tabindex="-1"></a></span>
-<span id="cb65-7"><a href="#cb65-7" tabindex="-1"></a><span class="co"># Merge and integrate</span></span>
-<span id="cb65-8"><a href="#cb65-8" tabindex="-1"></a>integrated_xenium <span class="ot">&lt;-</span> <span class="fu">MergeSeurat</span>(</span>
-<span id="cb65-9"><a href="#cb65-9" tabindex="-1"></a>  <span class="at">seurat_objects =</span> xenium_list,</span>
-<span id="cb65-10"><a href="#cb65-10" tabindex="-1"></a>  <span class="at">spatial        =</span> <span class="st">&quot;Xenium&quot;</span>,</span>
-<span id="cb65-11"><a href="#cb65-11" tabindex="-1"></a>  <span class="at">integration    =</span> <span class="st">&quot;HarmonyIntegration&quot;</span>,</span>
-<span id="cb65-12"><a href="#cb65-12" tabindex="-1"></a>  <span class="at">new_reduction  =</span> <span class="st">&quot;harmony&quot;</span>,</span>
-<span id="cb65-13"><a href="#cb65-13" tabindex="-1"></a>  <span class="at">use_SCT        =</span> <span class="cn">TRUE</span></span>
-<span id="cb65-14"><a href="#cb65-14" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb68"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb68-1"><a href="#cb68-1" tabindex="-1"></a>xenium_list <span class="ot">&lt;-</span> <span class="fu">lapply</span>(</span>
+<span id="cb68-2"><a href="#cb68-2" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">&quot;data/xenium/sample1&quot;</span>, <span class="st">&quot;data/xenium/sample2&quot;</span>),</span>
+<span id="cb68-3"><a href="#cb68-3" tabindex="-1"></a>  LoadXenium2</span>
+<span id="cb68-4"><a href="#cb68-4" tabindex="-1"></a>)</span>
+<span id="cb68-5"><a href="#cb68-5" tabindex="-1"></a><span class="fu">names</span>(xenium_list) <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">&quot;X1&quot;</span>, <span class="st">&quot;X2&quot;</span>)</span>
+<span id="cb68-6"><a href="#cb68-6" tabindex="-1"></a></span>
+<span id="cb68-7"><a href="#cb68-7" tabindex="-1"></a><span class="co"># Merge and integrate</span></span>
+<span id="cb68-8"><a href="#cb68-8" tabindex="-1"></a>integrated_xenium <span class="ot">&lt;-</span> <span class="fu">MergeSeurat</span>(</span>
+<span id="cb68-9"><a href="#cb68-9" tabindex="-1"></a>  <span class="at">seurat_objects =</span> xenium_list,</span>
+<span id="cb68-10"><a href="#cb68-10" tabindex="-1"></a>  <span class="at">spatial        =</span> <span class="st">&quot;Xenium&quot;</span>,</span>
+<span id="cb68-11"><a href="#cb68-11" tabindex="-1"></a>  <span class="at">integration    =</span> <span class="st">&quot;HarmonyIntegration&quot;</span>,</span>
+<span id="cb68-12"><a href="#cb68-12" tabindex="-1"></a>  <span class="at">new_reduction  =</span> <span class="st">&quot;harmony&quot;</span>,</span>
+<span id="cb68-13"><a href="#cb68-13" tabindex="-1"></a>  <span class="at">use_SCT        =</span> <span class="cn">TRUE</span></span>
+<span id="cb68-14"><a href="#cb68-14" tabindex="-1"></a>)</span></code></pre></div>
 <p>A whole-slide Xenium run’s counts matrix can be large enough on its
 own to be worth keeping on disk; pass <code>on_disk = TRUE</code> (same
 idea as <code>microns_lazy</code> above, but for the counts layer
 instead of the molecule table):</p>
-<div class="sourceCode" id="cb66"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb66-1"><a href="#cb66-1" tabindex="-1"></a>xenium_obj <span class="ot">&lt;-</span> <span class="fu">LoadXenium2</span>(</span>
-<span id="cb66-2"><a href="#cb66-2" tabindex="-1"></a>  <span class="at">data_dir    =</span> <span class="st">&quot;data/xenium/sample1&quot;</span>,</span>
-<span id="cb66-3"><a href="#cb66-3" tabindex="-1"></a>  <span class="at">sample_name =</span> <span class="st">&quot;X1&quot;</span>,</span>
-<span id="cb66-4"><a href="#cb66-4" tabindex="-1"></a>  <span class="at">on_disk     =</span> <span class="cn">TRUE</span></span>
-<span id="cb66-5"><a href="#cb66-5" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb69"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb69-1"><a href="#cb69-1" tabindex="-1"></a>xenium_obj <span class="ot">&lt;-</span> <span class="fu">LoadXenium2</span>(</span>
+<span id="cb69-2"><a href="#cb69-2" tabindex="-1"></a>  <span class="at">data_dir    =</span> <span class="st">&quot;data/xenium/sample1&quot;</span>,</span>
+<span id="cb69-3"><a href="#cb69-3" tabindex="-1"></a>  <span class="at">sample_name =</span> <span class="st">&quot;X1&quot;</span>,</span>
+<span id="cb69-4"><a href="#cb69-4" tabindex="-1"></a>  <span class="at">on_disk     =</span> <span class="cn">TRUE</span></span>
+<span id="cb69-5"><a href="#cb69-5" tabindex="-1"></a>)</span></code></pre></div>
 <p>See <a href="SingleCellTools_vignette_bpcells.md"><code>SingleCellTools_vignette_bpcells.md</code></a>
 for what this actually changes under the hood.</p>
 <hr />
@@ -1969,12 +2052,12 @@ for what this actually changes under the hood.</p>
 <p>Parse pipeline output uses a <code>DGE_filtered/</code> folder
 layout. <code>MakeParseObj()</code> handles the sub-library structure
 and optional sample splitting.</p>
-<div class="sourceCode" id="cb67"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb67-1"><a href="#cb67-1" tabindex="-1"></a>parse_list <span class="ot">&lt;-</span> <span class="fu">MakeParseObj</span>(</span>
-<span id="cb67-2"><a href="#cb67-2" tabindex="-1"></a>  <span class="at">data_dirs    =</span> <span class="fu">c</span>(<span class="st">&quot;data/parse/run1/DGE_filtered&quot;</span>,</span>
-<span id="cb67-3"><a href="#cb67-3" tabindex="-1"></a>                   <span class="st">&quot;data/parse/run2/DGE_filtered&quot;</span>),</span>
-<span id="cb67-4"><a href="#cb67-4" tabindex="-1"></a>  <span class="at">mt_pattern   =</span> <span class="st">&quot;^mt-&quot;</span>,</span>
-<span id="cb67-5"><a href="#cb67-5" tabindex="-1"></a>  <span class="at">object_names =</span> <span class="fu">c</span>(<span class="st">&quot;Run1&quot;</span>, <span class="st">&quot;Run2&quot;</span>)</span>
-<span id="cb67-6"><a href="#cb67-6" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb70"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb70-1"><a href="#cb70-1" tabindex="-1"></a>parse_list <span class="ot">&lt;-</span> <span class="fu">MakeParseObj</span>(</span>
+<span id="cb70-2"><a href="#cb70-2" tabindex="-1"></a>  <span class="at">data_dirs    =</span> <span class="fu">c</span>(<span class="st">&quot;data/parse/run1/DGE_filtered&quot;</span>,</span>
+<span id="cb70-3"><a href="#cb70-3" tabindex="-1"></a>                   <span class="st">&quot;data/parse/run2/DGE_filtered&quot;</span>),</span>
+<span id="cb70-4"><a href="#cb70-4" tabindex="-1"></a>  <span class="at">mt_pattern   =</span> <span class="st">&quot;^mt-&quot;</span>,</span>
+<span id="cb70-5"><a href="#cb70-5" tabindex="-1"></a>  <span class="at">object_names =</span> <span class="fu">c</span>(<span class="st">&quot;Run1&quot;</span>, <span class="st">&quot;Run2&quot;</span>)</span>
+<span id="cb70-6"><a href="#cb70-6" tabindex="-1"></a>)</span></code></pre></div>
 <p>The returned list is a standard list of Seurat objects that can be
 passed directly to <code>MergeSeurat()</code>.</p>
 <div id="combining-resequencing-rounds-combineparserounds-combinecellrangerrounds" class="section level4">
@@ -1990,35 +2073,35 @@ write a combined output per sample in the same on-disk layout
 <code>MakeParseObj()</code>/<code>CreateRNAObjects()</code> already
 expect – so the rest of the workflow above is unchanged from that point
 on.</p>
-<div class="sourceCode" id="cb68"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb68-1"><a href="#cb68-1" tabindex="-1"></a><span class="co"># Parse Biosciences: two DGE_filtered/ rounds per sample</span></span>
-<span id="cb68-2"><a href="#cb68-2" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">CombineParseRounds</span>(</span>
-<span id="cb68-3"><a href="#cb68-3" tabindex="-1"></a>  <span class="at">round1_paths =</span> <span class="fu">c</span>(<span class="st">&quot;data/parse/run1/DGE_filtered/sample1&quot;</span>,</span>
-<span id="cb68-4"><a href="#cb68-4" tabindex="-1"></a>                   <span class="st">&quot;data/parse/run1/DGE_filtered/sample2&quot;</span>),</span>
-<span id="cb68-5"><a href="#cb68-5" tabindex="-1"></a>  <span class="at">round2_paths =</span> <span class="fu">c</span>(<span class="st">&quot;data/parse/run2/DGE_filtered/sample1&quot;</span>,</span>
-<span id="cb68-6"><a href="#cb68-6" tabindex="-1"></a>                   <span class="st">&quot;data/parse/run2/DGE_filtered/sample2&quot;</span>),</span>
-<span id="cb68-7"><a href="#cb68-7" tabindex="-1"></a>  <span class="at">sample_names =</span> <span class="fu">c</span>(<span class="st">&quot;sample1&quot;</span>, <span class="st">&quot;sample2&quot;</span>),</span>
-<span id="cb68-8"><a href="#cb68-8" tabindex="-1"></a>  <span class="at">output_dir   =</span> <span class="st">&quot;data/parse/combined&quot;</span></span>
-<span id="cb68-9"><a href="#cb68-9" tabindex="-1"></a>)</span>
-<span id="cb68-10"><a href="#cb68-10" tabindex="-1"></a></span>
-<span id="cb68-11"><a href="#cb68-11" tabindex="-1"></a><span class="co"># Then read the combined output as usual</span></span>
-<span id="cb68-12"><a href="#cb68-12" tabindex="-1"></a>parse_list <span class="ot">&lt;-</span> <span class="fu">MakeParseObj</span>(</span>
-<span id="cb68-13"><a href="#cb68-13" tabindex="-1"></a>  <span class="at">data_dirs =</span> <span class="fu">file.path</span>(<span class="st">&quot;data/parse/combined&quot;</span>, <span class="fu">c</span>(<span class="st">&quot;sample1&quot;</span>, <span class="st">&quot;sample2&quot;</span>), <span class="st">&quot;DGE_filtered&quot;</span>)</span>
-<span id="cb68-14"><a href="#cb68-14" tabindex="-1"></a>)</span></code></pre></div>
-<div class="sourceCode" id="cb69"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb69-1"><a href="#cb69-1" tabindex="-1"></a><span class="co"># CellRanger: two filtered_feature_bc_matrix/ rounds per sample</span></span>
-<span id="cb69-2"><a href="#cb69-2" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">CombineCellRangerRounds</span>(</span>
-<span id="cb69-3"><a href="#cb69-3" tabindex="-1"></a>  <span class="at">round1_paths =</span> <span class="fu">c</span>(<span class="st">&quot;data/cellranger/run1/sample1/outs/filtered_feature_bc_matrix&quot;</span>,</span>
-<span id="cb69-4"><a href="#cb69-4" tabindex="-1"></a>                   <span class="st">&quot;data/cellranger/run1/sample2/outs/filtered_feature_bc_matrix&quot;</span>),</span>
-<span id="cb69-5"><a href="#cb69-5" tabindex="-1"></a>  <span class="at">round2_paths =</span> <span class="fu">c</span>(<span class="st">&quot;data/cellranger/run2/sample1/outs/filtered_feature_bc_matrix&quot;</span>,</span>
-<span id="cb69-6"><a href="#cb69-6" tabindex="-1"></a>                   <span class="st">&quot;data/cellranger/run2/sample2/outs/filtered_feature_bc_matrix&quot;</span>),</span>
-<span id="cb69-7"><a href="#cb69-7" tabindex="-1"></a>  <span class="at">sample_names =</span> <span class="fu">c</span>(<span class="st">&quot;sample1&quot;</span>, <span class="st">&quot;sample2&quot;</span>),</span>
-<span id="cb69-8"><a href="#cb69-8" tabindex="-1"></a>  <span class="at">output_dir   =</span> <span class="st">&quot;data/cellranger/combined&quot;</span></span>
-<span id="cb69-9"><a href="#cb69-9" tabindex="-1"></a>)</span>
-<span id="cb69-10"><a href="#cb69-10" tabindex="-1"></a></span>
-<span id="cb69-11"><a href="#cb69-11" tabindex="-1"></a><span class="co"># Then read the combined output with CreateRNAObjects() as usual</span></span>
-<span id="cb69-12"><a href="#cb69-12" tabindex="-1"></a>seurat_list <span class="ot">&lt;-</span> <span class="fu">CreateRNAObjects</span>(</span>
-<span id="cb69-13"><a href="#cb69-13" tabindex="-1"></a>  <span class="at">data_dirs =</span> <span class="fu">file.path</span>(<span class="st">&quot;data/cellranger/combined&quot;</span>, <span class="fu">c</span>(<span class="st">&quot;sample1&quot;</span>, <span class="st">&quot;sample2&quot;</span>),</span>
-<span id="cb69-14"><a href="#cb69-14" tabindex="-1"></a>                        <span class="st">&quot;filtered_feature_bc_matrix&quot;</span>)</span>
-<span id="cb69-15"><a href="#cb69-15" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb71"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb71-1"><a href="#cb71-1" tabindex="-1"></a><span class="co"># Parse Biosciences: two DGE_filtered/ rounds per sample</span></span>
+<span id="cb71-2"><a href="#cb71-2" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">CombineParseRounds</span>(</span>
+<span id="cb71-3"><a href="#cb71-3" tabindex="-1"></a>  <span class="at">round1_paths =</span> <span class="fu">c</span>(<span class="st">&quot;data/parse/run1/DGE_filtered/sample1&quot;</span>,</span>
+<span id="cb71-4"><a href="#cb71-4" tabindex="-1"></a>                   <span class="st">&quot;data/parse/run1/DGE_filtered/sample2&quot;</span>),</span>
+<span id="cb71-5"><a href="#cb71-5" tabindex="-1"></a>  <span class="at">round2_paths =</span> <span class="fu">c</span>(<span class="st">&quot;data/parse/run2/DGE_filtered/sample1&quot;</span>,</span>
+<span id="cb71-6"><a href="#cb71-6" tabindex="-1"></a>                   <span class="st">&quot;data/parse/run2/DGE_filtered/sample2&quot;</span>),</span>
+<span id="cb71-7"><a href="#cb71-7" tabindex="-1"></a>  <span class="at">sample_names =</span> <span class="fu">c</span>(<span class="st">&quot;sample1&quot;</span>, <span class="st">&quot;sample2&quot;</span>),</span>
+<span id="cb71-8"><a href="#cb71-8" tabindex="-1"></a>  <span class="at">output_dir   =</span> <span class="st">&quot;data/parse/combined&quot;</span></span>
+<span id="cb71-9"><a href="#cb71-9" tabindex="-1"></a>)</span>
+<span id="cb71-10"><a href="#cb71-10" tabindex="-1"></a></span>
+<span id="cb71-11"><a href="#cb71-11" tabindex="-1"></a><span class="co"># Then read the combined output as usual</span></span>
+<span id="cb71-12"><a href="#cb71-12" tabindex="-1"></a>parse_list <span class="ot">&lt;-</span> <span class="fu">MakeParseObj</span>(</span>
+<span id="cb71-13"><a href="#cb71-13" tabindex="-1"></a>  <span class="at">data_dirs =</span> <span class="fu">file.path</span>(<span class="st">&quot;data/parse/combined&quot;</span>, <span class="fu">c</span>(<span class="st">&quot;sample1&quot;</span>, <span class="st">&quot;sample2&quot;</span>), <span class="st">&quot;DGE_filtered&quot;</span>)</span>
+<span id="cb71-14"><a href="#cb71-14" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb72"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb72-1"><a href="#cb72-1" tabindex="-1"></a><span class="co"># CellRanger: two filtered_feature_bc_matrix/ rounds per sample</span></span>
+<span id="cb72-2"><a href="#cb72-2" tabindex="-1"></a>combined <span class="ot">&lt;-</span> <span class="fu">CombineCellRangerRounds</span>(</span>
+<span id="cb72-3"><a href="#cb72-3" tabindex="-1"></a>  <span class="at">round1_paths =</span> <span class="fu">c</span>(<span class="st">&quot;data/cellranger/run1/sample1/outs/filtered_feature_bc_matrix&quot;</span>,</span>
+<span id="cb72-4"><a href="#cb72-4" tabindex="-1"></a>                   <span class="st">&quot;data/cellranger/run1/sample2/outs/filtered_feature_bc_matrix&quot;</span>),</span>
+<span id="cb72-5"><a href="#cb72-5" tabindex="-1"></a>  <span class="at">round2_paths =</span> <span class="fu">c</span>(<span class="st">&quot;data/cellranger/run2/sample1/outs/filtered_feature_bc_matrix&quot;</span>,</span>
+<span id="cb72-6"><a href="#cb72-6" tabindex="-1"></a>                   <span class="st">&quot;data/cellranger/run2/sample2/outs/filtered_feature_bc_matrix&quot;</span>),</span>
+<span id="cb72-7"><a href="#cb72-7" tabindex="-1"></a>  <span class="at">sample_names =</span> <span class="fu">c</span>(<span class="st">&quot;sample1&quot;</span>, <span class="st">&quot;sample2&quot;</span>),</span>
+<span id="cb72-8"><a href="#cb72-8" tabindex="-1"></a>  <span class="at">output_dir   =</span> <span class="st">&quot;data/cellranger/combined&quot;</span></span>
+<span id="cb72-9"><a href="#cb72-9" tabindex="-1"></a>)</span>
+<span id="cb72-10"><a href="#cb72-10" tabindex="-1"></a></span>
+<span id="cb72-11"><a href="#cb72-11" tabindex="-1"></a><span class="co"># Then read the combined output with CreateRNAObjects() as usual</span></span>
+<span id="cb72-12"><a href="#cb72-12" tabindex="-1"></a>seurat_list <span class="ot">&lt;-</span> <span class="fu">CreateRNAObjects</span>(</span>
+<span id="cb72-13"><a href="#cb72-13" tabindex="-1"></a>  <span class="at">data_dirs =</span> <span class="fu">file.path</span>(<span class="st">&quot;data/cellranger/combined&quot;</span>, <span class="fu">c</span>(<span class="st">&quot;sample1&quot;</span>, <span class="st">&quot;sample2&quot;</span>),</span>
+<span id="cb72-14"><a href="#cb72-14" tabindex="-1"></a>                        <span class="st">&quot;filtered_feature_bc_matrix&quot;</span>)</span>
+<span id="cb72-15"><a href="#cb72-15" tabindex="-1"></a>)</span></code></pre></div>
 <p><strong>Two things worth knowing before using the CellRanger
 version:</strong></p>
 <ul>
@@ -2054,36 +2137,36 @@ single-cell spatial data (Xenium, CosMx, etc.). Complements
 geometry.</p>
 <p><code>detect_fov_edges()</code> — flags cells near the outer edge of
 each FOV. Two methods:</p>
-<div class="sourceCode" id="cb70"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb70-1"><a href="#cb70-1" tabindex="-1"></a><span class="co"># Bounding-box method (default): fast, deterministic, good for roughly convex FOVs</span></span>
-<span id="cb70-2"><a href="#cb70-2" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_fov_edges</span>(obj,</span>
-<span id="cb70-3"><a href="#cb70-3" tabindex="-1"></a>                        <span class="at">method       =</span> <span class="st">&quot;bbox&quot;</span>,</span>
-<span id="cb70-4"><a href="#cb70-4" tabindex="-1"></a>                        <span class="at">bbox_factor  =</span> <span class="dv">2</span>,        <span class="co"># ~2 cell-widths of the box edge</span></span>
-<span id="cb70-5"><a href="#cb70-5" tabindex="-1"></a>                        <span class="at">n_iterations =</span> <span class="dv">2</span>,</span>
-<span id="cb70-6"><a href="#cb70-6" tabindex="-1"></a>                        <span class="at">label_col    =</span> <span class="st">&quot;edge_layer&quot;</span>)</span>
-<span id="cb70-7"><a href="#cb70-7" tabindex="-1"></a></span>
-<span id="cb70-8"><a href="#cb70-8" tabindex="-1"></a><span class="co"># Angular-gap method: catches concave edges / tears the bbox misses</span></span>
-<span id="cb70-9"><a href="#cb70-9" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_fov_edges</span>(obj,</span>
-<span id="cb70-10"><a href="#cb70-10" tabindex="-1"></a>                        <span class="at">method         =</span> <span class="st">&quot;angular&quot;</span>,</span>
-<span id="cb70-11"><a href="#cb70-11" tabindex="-1"></a>                        <span class="at">k              =</span> <span class="dv">10</span>,</span>
-<span id="cb70-12"><a href="#cb70-12" tabindex="-1"></a>                        <span class="at">gap_threshold  =</span> <span class="dv">2</span> <span class="sc">*</span> pi <span class="sc">/</span> <span class="dv">3</span>,</span>
-<span id="cb70-13"><a href="#cb70-13" tabindex="-1"></a>                        <span class="at">density_factor =</span> <span class="dv">1</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb73"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb73-1"><a href="#cb73-1" tabindex="-1"></a><span class="co"># Bounding-box method (default): fast, deterministic, good for roughly convex FOVs</span></span>
+<span id="cb73-2"><a href="#cb73-2" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_fov_edges</span>(obj,</span>
+<span id="cb73-3"><a href="#cb73-3" tabindex="-1"></a>                        <span class="at">method       =</span> <span class="st">&quot;bbox&quot;</span>,</span>
+<span id="cb73-4"><a href="#cb73-4" tabindex="-1"></a>                        <span class="at">bbox_factor  =</span> <span class="dv">2</span>,        <span class="co"># ~2 cell-widths of the box edge</span></span>
+<span id="cb73-5"><a href="#cb73-5" tabindex="-1"></a>                        <span class="at">n_iterations =</span> <span class="dv">2</span>,</span>
+<span id="cb73-6"><a href="#cb73-6" tabindex="-1"></a>                        <span class="at">label_col    =</span> <span class="st">&quot;edge_layer&quot;</span>)</span>
+<span id="cb73-7"><a href="#cb73-7" tabindex="-1"></a></span>
+<span id="cb73-8"><a href="#cb73-8" tabindex="-1"></a><span class="co"># Angular-gap method: catches concave edges / tears the bbox misses</span></span>
+<span id="cb73-9"><a href="#cb73-9" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_fov_edges</span>(obj,</span>
+<span id="cb73-10"><a href="#cb73-10" tabindex="-1"></a>                        <span class="at">method         =</span> <span class="st">&quot;angular&quot;</span>,</span>
+<span id="cb73-11"><a href="#cb73-11" tabindex="-1"></a>                        <span class="at">k              =</span> <span class="dv">10</span>,</span>
+<span id="cb73-12"><a href="#cb73-12" tabindex="-1"></a>                        <span class="at">gap_threshold  =</span> <span class="dv">2</span> <span class="sc">*</span> pi <span class="sc">/</span> <span class="dv">3</span>,</span>
+<span id="cb73-13"><a href="#cb73-13" tabindex="-1"></a>                        <span class="at">density_factor =</span> <span class="dv">1</span>)</span></code></pre></div>
 <p>Output: an integer metadata column
 (<code>0 = interior, 1 = outer ring, 2 = next ring, ...</code>).</p>
 <p><code>detect_tissue_holes()</code> — flags cells bordering internal
 gaps / tears using a 2D occupancy grid + 4-connected flood fill.</p>
-<div class="sourceCode" id="cb71"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb71-1"><a href="#cb71-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_tissue_holes2</span>(obj,</span>
-<span id="cb71-2"><a href="#cb71-2" tabindex="-1"></a>                            <span class="at">bin_size     =</span> <span class="cn">NULL</span>,      <span class="co"># auto = 2.5 * median NN dist</span></span>
-<span id="cb71-3"><a href="#cb71-3" tabindex="-1"></a>                            <span class="at">min_hole_size =</span> <span class="dv">4</span>,</span>
-<span id="cb71-4"><a href="#cb71-4" tabindex="-1"></a>                            <span class="at">n_iterations  =</span> <span class="dv">2</span>,</span>
-<span id="cb71-5"><a href="#cb71-5" tabindex="-1"></a>                            <span class="at">label_col     =</span> <span class="st">&quot;hole_layer&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb74"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb74-1"><a href="#cb74-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_tissue_holes2</span>(obj,</span>
+<span id="cb74-2"><a href="#cb74-2" tabindex="-1"></a>                            <span class="at">bin_size     =</span> <span class="cn">NULL</span>,      <span class="co"># auto = 2.5 * median NN dist</span></span>
+<span id="cb74-3"><a href="#cb74-3" tabindex="-1"></a>                            <span class="at">min_hole_size =</span> <span class="dv">4</span>,</span>
+<span id="cb74-4"><a href="#cb74-4" tabindex="-1"></a>                            <span class="at">n_iterations  =</span> <span class="dv">2</span>,</span>
+<span id="cb74-5"><a href="#cb74-5" tabindex="-1"></a>                            <span class="at">label_col     =</span> <span class="st">&quot;hole_layer&quot;</span>)</span></code></pre></div>
 <p><strong>Marker-gene exclusion</strong> — biologically meaningful gaps
 (e.g. liver central veins expressing Glul) can be skipped:</p>
-<div class="sourceCode" id="cb72"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb72-1"><a href="#cb72-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_tissue_holes2</span>(obj,</span>
-<span id="cb72-2"><a href="#cb72-2" tabindex="-1"></a>                            <span class="at">exclude_gene       =</span> <span class="st">&quot;Glul&quot;</span>,</span>
-<span id="cb72-3"><a href="#cb72-3" tabindex="-1"></a>                            <span class="at">sensitivity        =</span> <span class="fl">0.75</span>,   <span class="co"># data-adaptive quantile</span></span>
-<span id="cb72-4"><a href="#cb72-4" tabindex="-1"></a>                            <span class="at">exclude_gene_layer =</span> <span class="st">&quot;data&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb75"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb75-1"><a href="#cb75-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">detect_tissue_holes2</span>(obj,</span>
+<span id="cb75-2"><a href="#cb75-2" tabindex="-1"></a>                            <span class="at">exclude_gene       =</span> <span class="st">&quot;Glul&quot;</span>,</span>
+<span id="cb75-3"><a href="#cb75-3" tabindex="-1"></a>                            <span class="at">sensitivity        =</span> <span class="fl">0.75</span>,   <span class="co"># data-adaptive quantile</span></span>
+<span id="cb75-4"><a href="#cb75-4" tabindex="-1"></a>                            <span class="at">exclude_gene_layer =</span> <span class="st">&quot;data&quot;</span>)</span></code></pre></div>
 <p>Together, these give you a clean pre-analysis filter:</p>
-<div class="sourceCode" id="cb73"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb73-1"><a href="#cb73-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> obj[, obj<span class="sc">$</span>edge_layer <span class="sc">==</span> <span class="dv">0</span> <span class="sc">&amp;</span> obj<span class="sc">$</span>hole_layer <span class="sc">==</span> <span class="dv">0</span>]</span></code></pre></div>
+<div class="sourceCode" id="cb76"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb76-1"><a href="#cb76-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> obj[, obj<span class="sc">$</span>edge_layer <span class="sc">==</span> <span class="dv">0</span> <span class="sc">&amp;</span> obj<span class="sc">$</span>hole_layer <span class="sc">==</span> <span class="dv">0</span>]</span></code></pre></div>
 <hr />
 </div>
 <div id="neighborhood-enrichment-neighborhoodenrichment" class="section level3">
@@ -2093,17 +2176,45 @@ gaps / tears using a 2D occupancy grid + 4-connected flood fill.</p>
 observed frequency of each (source, target) k-NN pair against a
 permutation null. Optionally clusters cells into “niches” based on their
 neighborhood composition.</p>
-<div class="sourceCode" id="cb74"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb74-1"><a href="#cb74-1" tabindex="-1"></a>enrich <span class="ot">&lt;-</span> <span class="fu">NeighborhoodEnrichment</span>(</span>
-<span id="cb74-2"><a href="#cb74-2" tabindex="-1"></a>  obj,</span>
-<span id="cb74-3"><a href="#cb74-3" tabindex="-1"></a>  <span class="at">group.by      =</span> <span class="st">&quot;cell_type&quot;</span>,</span>
-<span id="cb74-4"><a href="#cb74-4" tabindex="-1"></a>  <span class="at">k             =</span> <span class="dv">10</span>,</span>
-<span id="cb74-5"><a href="#cb74-5" tabindex="-1"></a>  <span class="at">n_perm        =</span> <span class="dv">200</span>,</span>
-<span id="cb74-6"><a href="#cb74-6" tabindex="-1"></a>  <span class="at">assign_niches =</span> <span class="cn">TRUE</span>,     <span class="co"># k-means clustering of neighborhood vectors</span></span>
-<span id="cb74-7"><a href="#cb74-7" tabindex="-1"></a>  <span class="at">n_niches      =</span> <span class="dv">6</span></span>
-<span id="cb74-8"><a href="#cb74-8" tabindex="-1"></a>)</span>
-<span id="cb74-9"><a href="#cb74-9" tabindex="-1"></a>enrich<span class="sc">$</span>z                      <span class="co"># source x target enrichment z-score matrix</span></span>
-<span id="cb74-10"><a href="#cb74-10" tabindex="-1"></a>enrich<span class="sc">$</span>results                 <span class="co"># same info as a long-form data frame (focal, neighbor, observed, expected, z, p, padj)</span></span>
-<span id="cb74-11"><a href="#cb74-11" tabindex="-1"></a>obj <span class="ot">&lt;-</span> enrich<span class="sc">$</span>obj              <span class="co"># a copy of `obj` with niche labels already written to meta.data$niche</span></span></code></pre></div>
+<div class="sourceCode" id="cb77"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb77-1"><a href="#cb77-1" tabindex="-1"></a>enrich <span class="ot">&lt;-</span> <span class="fu">NeighborhoodEnrichment</span>(</span>
+<span id="cb77-2"><a href="#cb77-2" tabindex="-1"></a>  obj,</span>
+<span id="cb77-3"><a href="#cb77-3" tabindex="-1"></a>  <span class="at">group.by      =</span> <span class="st">&quot;cell_type&quot;</span>,</span>
+<span id="cb77-4"><a href="#cb77-4" tabindex="-1"></a>  <span class="at">k             =</span> <span class="dv">10</span>,</span>
+<span id="cb77-5"><a href="#cb77-5" tabindex="-1"></a>  <span class="at">n_perm        =</span> <span class="dv">200</span>,</span>
+<span id="cb77-6"><a href="#cb77-6" tabindex="-1"></a>  <span class="at">assign_niches =</span> <span class="cn">TRUE</span>,     <span class="co"># k-means clustering of neighborhood vectors</span></span>
+<span id="cb77-7"><a href="#cb77-7" tabindex="-1"></a>  <span class="at">n_niches      =</span> <span class="dv">6</span></span>
+<span id="cb77-8"><a href="#cb77-8" tabindex="-1"></a>)</span>
+<span id="cb77-9"><a href="#cb77-9" tabindex="-1"></a>enrich<span class="sc">$</span>z                       <span class="co"># source x target enrichment z-score matrix</span></span>
+<span id="cb77-10"><a href="#cb77-10" tabindex="-1"></a>enrich<span class="sc">$</span>log2oe                  <span class="co"># log2((observed + 1) / (expected + 1)), comparable across samples</span></span>
+<span id="cb77-11"><a href="#cb77-11" tabindex="-1"></a>enrich<span class="sc">$</span>results                 <span class="co"># long-form data frame (focal, neighbor, observed, expected, z, p, padj, log2oe)</span></span>
+<span id="cb77-12"><a href="#cb77-12" tabindex="-1"></a>enrich<span class="sc">$</span>n_cells                 <span class="co"># cells per label, so a pair&#39;s counts sit next to its statistics</span></span>
+<span id="cb77-13"><a href="#cb77-13" tabindex="-1"></a>obj <span class="ot">&lt;-</span> enrich<span class="sc">$</span>obj              <span class="co"># a copy of `obj` with niche labels already written to meta.data$niche</span></span>
+<span id="cb77-14"><a href="#cb77-14" tabindex="-1"></a></span>
+<span id="cb77-15"><a href="#cb77-15" tabindex="-1"></a><span class="fu">PlotNeighborhoodEnrichment</span>(enrich)                      <span class="co"># z, with significance stars from padj</span></span>
+<span id="cb77-16"><a href="#cb77-16" tabindex="-1"></a><span class="fu">PlotNeighborhoodEnrichment</span>(enrich, <span class="at">value =</span> <span class="st">&quot;log2oe&quot;</span>)    <span class="co"># for comparing panels across samples</span></span></code></pre></div>
+<p><strong>Read <code>strata</code> before you trust the
+default.</strong> The default null shuffles labels across the whole FOV,
+so any enrichment that merely follows anatomy — grey versus white
+matter, cortex versus medulla — comes out strongly significant while
+saying nothing about the question you asked. <code>strata</code>
+restricts each shuffle to cells that share a stratum, holding that
+structure fixed so the test measures only what sits on top of it:</p>
+<div class="sourceCode" id="cb78"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb78-1"><a href="#cb78-1" tabindex="-1"></a>enrich <span class="ot">&lt;-</span> <span class="fu">NeighborhoodEnrichment</span>(</span>
+<span id="cb78-2"><a href="#cb78-2" tabindex="-1"></a>  obj,</span>
+<span id="cb78-3"><a href="#cb78-3" tabindex="-1"></a>  <span class="at">group.by =</span> <span class="st">&quot;cell_type&quot;</span>,</span>
+<span id="cb78-4"><a href="#cb78-4" tabindex="-1"></a>  <span class="at">strata   =</span> <span class="fu">c</span>(<span class="st">&quot;section_id&quot;</span>, <span class="st">&quot;matter&quot;</span>),  <span class="co"># interaction of these columns, within each FOV</span></span>
+<span id="cb78-5"><a href="#cb78-5" tabindex="-1"></a>  <span class="at">max_dist =</span> <span class="dv">30</span>,                         <span class="co"># microns; stops a cell at one section&#39;s edge</span></span>
+<span id="cb78-6"><a href="#cb78-6" tabindex="-1"></a>                                         <span class="co"># counting neighbours on the next section over</span></span>
+<span id="cb78-7"><a href="#cb78-7" tabindex="-1"></a>  <span class="at">per_fov  =</span> <span class="cn">TRUE</span>                        <span class="co"># also return each FOV&#39;s own statistics</span></span>
+<span id="cb78-8"><a href="#cb78-8" tabindex="-1"></a>)</span>
+<span id="cb78-9"><a href="#cb78-9" tabindex="-1"></a>enrich<span class="sc">$</span>per_fov_results   <span class="co"># fov, focal, neighbor, observed, expected, z, log2oe, n_focal, n_neighbor</span></span></code></pre></div>
+<p>Two further notes. <code>z</code> grows with cell number, so two
+samples differing in cell density are not comparable on <code>z</code>
+even with identical neighbourhoods — use <code>log2oe</code> for that.
+And cells whose stratum is <code>NA</code> keep their label in every
+permutation rather than being dropped, which quietly weakens the null;
+the function reports how many there were, so check that number is
+small.</p>
 </div>
 <div id="niche-co-expression-nichecoexpress" class="section level3">
 <h3>12.6 Niche Co-expression — <code>NicheCoExpress()</code></h3>
@@ -2112,19 +2223,19 @@ overlap coefficient, useful for asking whether a gene pair (e.g. a
 ligand-receptor pair) is co-detected more often in specific tissue zones
 than expected, and whether that co-detection shifts between two
 conditions.</p>
-<div class="sourceCode" id="cb75"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb75-1"><a href="#cb75-1" tabindex="-1"></a>co <span class="ot">&lt;-</span> <span class="fu">NicheCoExpress</span>(</span>
-<span id="cb75-2"><a href="#cb75-2" tabindex="-1"></a>  obj,</span>
-<span id="cb75-3"><a href="#cb75-3" tabindex="-1"></a>  <span class="at">genes         =</span> <span class="fu">c</span>(<span class="st">&quot;Vegfa&quot;</span>, <span class="st">&quot;Kdr&quot;</span>),   <span class="co"># or a 2-column data.frame of specific pairs</span></span>
-<span id="cb75-4"><a href="#cb75-4" tabindex="-1"></a>  <span class="at">niche_col     =</span> <span class="st">&quot;niche&quot;</span>,</span>
-<span id="cb75-5"><a href="#cb75-5" tabindex="-1"></a>  <span class="at">sample_col    =</span> <span class="st">&quot;sample&quot;</span>,            <span class="co"># meta.data column identifying biological samples</span></span>
-<span id="cb75-6"><a href="#cb75-6" tabindex="-1"></a>  <span class="at">condition_col =</span> <span class="st">&quot;condition&quot;</span>,         <span class="co"># meta.data column with exactly 2 levels to compare</span></span>
-<span id="cb75-7"><a href="#cb75-7" tabindex="-1"></a>  <span class="at">layer         =</span> <span class="st">&quot;data&quot;</span></span>
-<span id="cb75-8"><a href="#cb75-8" tabindex="-1"></a>)</span>
-<span id="cb75-9"><a href="#cb75-9" tabindex="-1"></a>co<span class="sc">$</span>stats                      <span class="co"># per niche x pair: delta, statistic, p, p_adj (+ comp_diff/comp_flag if celltype_col set)</span></span>
-<span id="cb75-10"><a href="#cb75-10" tabindex="-1"></a>co<span class="sc">$</span>per_sample                 <span class="co"># long-form per-sample x niche x pair co-expression scores</span></span>
-<span id="cb75-11"><a href="#cb75-11" tabindex="-1"></a></span>
-<span id="cb75-12"><a href="#cb75-12" tabindex="-1"></a><span class="fu">plotNicheCoExpress</span>(co, <span class="at">type =</span> <span class="st">&quot;heatmap&quot;</span>)   <span class="co"># niche x pair heatmap of delta, significance stars from p_adj</span></span>
-<span id="cb75-13"><a href="#cb75-13" tabindex="-1"></a><span class="fu">plotNicheCoExpress</span>(co, <span class="at">type =</span> <span class="st">&quot;scores&quot;</span>)    <span class="co"># per-sample score plots for top/selected pairs</span></span></code></pre></div>
+<div class="sourceCode" id="cb79"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb79-1"><a href="#cb79-1" tabindex="-1"></a>co <span class="ot">&lt;-</span> <span class="fu">NicheCoExpress</span>(</span>
+<span id="cb79-2"><a href="#cb79-2" tabindex="-1"></a>  obj,</span>
+<span id="cb79-3"><a href="#cb79-3" tabindex="-1"></a>  <span class="at">genes         =</span> <span class="fu">c</span>(<span class="st">&quot;Vegfa&quot;</span>, <span class="st">&quot;Kdr&quot;</span>),   <span class="co"># or a 2-column data.frame of specific pairs</span></span>
+<span id="cb79-4"><a href="#cb79-4" tabindex="-1"></a>  <span class="at">niche_col     =</span> <span class="st">&quot;niche&quot;</span>,</span>
+<span id="cb79-5"><a href="#cb79-5" tabindex="-1"></a>  <span class="at">sample_col    =</span> <span class="st">&quot;sample&quot;</span>,            <span class="co"># meta.data column identifying biological samples</span></span>
+<span id="cb79-6"><a href="#cb79-6" tabindex="-1"></a>  <span class="at">condition_col =</span> <span class="st">&quot;condition&quot;</span>,         <span class="co"># meta.data column with exactly 2 levels to compare</span></span>
+<span id="cb79-7"><a href="#cb79-7" tabindex="-1"></a>  <span class="at">layer         =</span> <span class="st">&quot;data&quot;</span></span>
+<span id="cb79-8"><a href="#cb79-8" tabindex="-1"></a>)</span>
+<span id="cb79-9"><a href="#cb79-9" tabindex="-1"></a>co<span class="sc">$</span>stats                      <span class="co"># per niche x pair: delta, statistic, p, p_adj (+ comp_diff/comp_flag if celltype_col set)</span></span>
+<span id="cb79-10"><a href="#cb79-10" tabindex="-1"></a>co<span class="sc">$</span>per_sample                 <span class="co"># long-form per-sample x niche x pair co-expression scores</span></span>
+<span id="cb79-11"><a href="#cb79-11" tabindex="-1"></a></span>
+<span id="cb79-12"><a href="#cb79-12" tabindex="-1"></a><span class="fu">plotNicheCoExpress</span>(co, <span class="at">type =</span> <span class="st">&quot;heatmap&quot;</span>)   <span class="co"># niche x pair heatmap of delta, significance stars from p_adj</span></span>
+<span id="cb79-13"><a href="#cb79-13" tabindex="-1"></a><span class="fu">plotNicheCoExpress</span>(co, <span class="at">type =</span> <span class="st">&quot;scores&quot;</span>)    <span class="co"># per-sample score plots for top/selected pairs</span></span></code></pre></div>
 </div>
 <div id="estimation-plot-nichecoexpressestimationplot" class="section level3">
 <h3>12.7 Estimation Plot —
@@ -2141,33 +2252,33 @@ what each <code>effect</code> option means. It defaults <code>idx</code>
 to <code>attr(co$stats, &quot;conditions&quot;)</code>, so the reference/test
 order always matches <code>co$stats$delta</code>’s sign convention
 without you having to re-specify it.</p>
-<div class="sourceCode" id="cb76"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb76-1"><a href="#cb76-1" tabindex="-1"></a><span class="co"># One niche x pair combination</span></span>
-<span id="cb76-2"><a href="#cb76-2" tabindex="-1"></a><span class="fu">NicheCoExpressEstimationPlot</span>(co, <span class="at">niches =</span> <span class="st">&quot;N1&quot;</span>, <span class="at">pairs =</span> <span class="st">&quot;Vegfa_Kdr&quot;</span>)</span>
-<span id="cb76-3"><a href="#cb76-3" tabindex="-1"></a></span>
-<span id="cb76-4"><a href="#cb76-4" tabindex="-1"></a><span class="co"># Every niche x pair combination present, as a named list of plots</span></span>
-<span id="cb76-5"><a href="#cb76-5" tabindex="-1"></a>plots <span class="ot">&lt;-</span> <span class="fu">NicheCoExpressEstimationPlot</span>(co)</span>
-<span id="cb76-6"><a href="#cb76-6" tabindex="-1"></a>plots[[<span class="st">&quot;N1 | Vegfa_Kdr&quot;</span>]]</span></code></pre></div>
+<div class="sourceCode" id="cb80"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb80-1"><a href="#cb80-1" tabindex="-1"></a><span class="co"># One niche x pair combination</span></span>
+<span id="cb80-2"><a href="#cb80-2" tabindex="-1"></a><span class="fu">NicheCoExpressEstimationPlot</span>(co, <span class="at">niches =</span> <span class="st">&quot;N1&quot;</span>, <span class="at">pairs =</span> <span class="st">&quot;Vegfa_Kdr&quot;</span>)</span>
+<span id="cb80-3"><a href="#cb80-3" tabindex="-1"></a></span>
+<span id="cb80-4"><a href="#cb80-4" tabindex="-1"></a><span class="co"># Every niche x pair combination present, as a named list of plots</span></span>
+<span id="cb80-5"><a href="#cb80-5" tabindex="-1"></a>plots <span class="ot">&lt;-</span> <span class="fu">NicheCoExpressEstimationPlot</span>(co)</span>
+<span id="cb80-6"><a href="#cb80-6" tabindex="-1"></a>plots[[<span class="st">&quot;N1 | Vegfa_Kdr&quot;</span>]]</span></code></pre></div>
 </div>
 <div id="visium-deconvolution-runrctd" class="section level3">
 <h3>12.8 Visium Deconvolution — <code>RunRCTD()</code></h3>
 <p>For Visium, per-spot cell-type calls are fundamentally the wrong
 output — each spot is 1-10 cells of mixed types. RCTD deconvolves each
 spot as a mixture using a reference single-cell dataset.</p>
-<div class="sourceCode" id="cb77"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb77-1"><a href="#cb77-1" tabindex="-1"></a>visium <span class="ot">&lt;-</span> <span class="fu">RunRCTD</span>(</span>
-<span id="cb77-2"><a href="#cb77-2" tabindex="-1"></a>  visium,</span>
-<span id="cb77-3"><a href="#cb77-3" tabindex="-1"></a>  <span class="at">reference    =</span> pbmc_ref,</span>
-<span id="cb77-4"><a href="#cb77-4" tabindex="-1"></a>  <span class="at">celltype_col =</span> <span class="st">&quot;cell_type&quot;</span>,</span>
-<span id="cb77-5"><a href="#cb77-5" tabindex="-1"></a>  <span class="at">mode         =</span> <span class="st">&quot;full&quot;</span>,         <span class="co"># or &quot;doublet&quot; / &quot;multi&quot;</span></span>
-<span id="cb77-6"><a href="#cb77-6" tabindex="-1"></a>  <span class="at">max_cells_per_ref_celltype =</span> <span class="dv">10000</span>,</span>
-<span id="cb77-7"><a href="#cb77-7" tabindex="-1"></a>  <span class="at">n_cores      =</span> <span class="dv">8</span></span>
-<span id="cb77-8"><a href="#cb77-8" tabindex="-1"></a>)</span>
-<span id="cb77-9"><a href="#cb77-9" tabindex="-1"></a></span>
-<span id="cb77-10"><a href="#cb77-10" tabindex="-1"></a><span class="co"># Per-cell-type proportion columns</span></span>
-<span id="cb77-11"><a href="#cb77-11" tabindex="-1"></a><span class="fu">colnames</span>(visium<span class="sc">@</span>misc<span class="sc">$</span>rctd_weights)</span>
-<span id="cb77-12"><a href="#cb77-12" tabindex="-1"></a><span class="fu">SpatialFeaturePlot</span>(visium, <span class="at">features =</span> <span class="fu">c</span>(<span class="st">&quot;rctd_T_cell&quot;</span>, <span class="st">&quot;rctd_B_cell&quot;</span>))</span>
-<span id="cb77-13"><a href="#cb77-13" tabindex="-1"></a></span>
-<span id="cb77-14"><a href="#cb77-14" tabindex="-1"></a><span class="co"># Winner-takes-all label per spot (for quick visualization)</span></span>
-<span id="cb77-15"><a href="#cb77-15" tabindex="-1"></a><span class="fu">SpatialDimPlot</span>(visium, <span class="at">group.by =</span> <span class="st">&quot;rctd_dominant&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb81"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb81-1"><a href="#cb81-1" tabindex="-1"></a>visium <span class="ot">&lt;-</span> <span class="fu">RunRCTD</span>(</span>
+<span id="cb81-2"><a href="#cb81-2" tabindex="-1"></a>  visium,</span>
+<span id="cb81-3"><a href="#cb81-3" tabindex="-1"></a>  <span class="at">reference    =</span> pbmc_ref,</span>
+<span id="cb81-4"><a href="#cb81-4" tabindex="-1"></a>  <span class="at">celltype_col =</span> <span class="st">&quot;cell_type&quot;</span>,</span>
+<span id="cb81-5"><a href="#cb81-5" tabindex="-1"></a>  <span class="at">mode         =</span> <span class="st">&quot;full&quot;</span>,         <span class="co"># or &quot;doublet&quot; / &quot;multi&quot;</span></span>
+<span id="cb81-6"><a href="#cb81-6" tabindex="-1"></a>  <span class="at">max_cells_per_ref_celltype =</span> <span class="dv">10000</span>,</span>
+<span id="cb81-7"><a href="#cb81-7" tabindex="-1"></a>  <span class="at">n_cores      =</span> <span class="dv">8</span></span>
+<span id="cb81-8"><a href="#cb81-8" tabindex="-1"></a>)</span>
+<span id="cb81-9"><a href="#cb81-9" tabindex="-1"></a></span>
+<span id="cb81-10"><a href="#cb81-10" tabindex="-1"></a><span class="co"># Per-cell-type proportion columns</span></span>
+<span id="cb81-11"><a href="#cb81-11" tabindex="-1"></a><span class="fu">colnames</span>(visium<span class="sc">@</span>misc<span class="sc">$</span>rctd_weights)</span>
+<span id="cb81-12"><a href="#cb81-12" tabindex="-1"></a><span class="fu">SpatialFeaturePlot</span>(visium, <span class="at">features =</span> <span class="fu">c</span>(<span class="st">&quot;rctd_T_cell&quot;</span>, <span class="st">&quot;rctd_B_cell&quot;</span>))</span>
+<span id="cb81-13"><a href="#cb81-13" tabindex="-1"></a></span>
+<span id="cb81-14"><a href="#cb81-14" tabindex="-1"></a><span class="co"># Winner-takes-all label per spot (for quick visualization)</span></span>
+<span id="cb81-15"><a href="#cb81-15" tabindex="-1"></a><span class="fu">SpatialDimPlot</span>(visium, <span class="at">group.by =</span> <span class="st">&quot;rctd_dominant&quot;</span>)</span></code></pre></div>
 <p><code>RunRCTD()</code> should be the primary annotation strategy for
 Visium; use <code>AnnotateClusters()</code> only as a quick sanity
 check.</p>
@@ -2178,14 +2289,73 @@ exactly the mixture information RCTD estimated.
 <code>rctd_&lt;celltype&gt;</code> proportions within each cluster and
 picks a best-guess label from that averaged composition, using the same
 margin-based logic <code>AnnotateClusters()</code> uses internally:</p>
-<div class="sourceCode" id="cb78"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb78-1"><a href="#cb78-1" tabindex="-1"></a>res <span class="ot">&lt;-</span> <span class="fu">SummarizeRCTDByCluster</span>(visium)</span>
-<span id="cb78-2"><a href="#cb78-2" tabindex="-1"></a>res<span class="sc">$</span>labels        <span class="co"># named vector: cluster -&gt; most likely cell type</span></span>
-<span id="cb78-3"><a href="#cb78-3" tabindex="-1"></a>res<span class="sc">$</span>composition    <span class="co"># cluster x cell-type mean-proportion matrix</span></span></code></pre></div>
+<div class="sourceCode" id="cb82"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb82-1"><a href="#cb82-1" tabindex="-1"></a>res <span class="ot">&lt;-</span> <span class="fu">SummarizeRCTDByCluster</span>(visium)</span>
+<span id="cb82-2"><a href="#cb82-2" tabindex="-1"></a>res<span class="sc">$</span>labels        <span class="co"># named vector: cluster -&gt; most likely cell type</span></span>
+<span id="cb82-3"><a href="#cb82-3" tabindex="-1"></a>res<span class="sc">$</span>composition    <span class="co"># cluster x cell-type mean-proportion matrix</span></span></code></pre></div>
 <p>Nothing is written back to <code>visium</code> — <code>res</code> is
 a plain list, so attach it to metadata yourself if you want it there.
 See the spatial vignette (§7.6) for a more detailed walkthrough,
 including flagging ambiguous clusters with
 <code>min_score</code>/<code>min_margin</code>.</p>
+</div>
+<div id="deconvolution-alternatives-runcard-runspotlight" class="section level3">
+<h3>12.9 Deconvolution Alternatives — <code>RunCARD()</code> /
+<code>RunSPOTlight()</code></h3>
+<p>Two alternatives to RCTD, same reference-based deconvolution idea,
+different underlying methods – worth having when you want a second
+opinion or RCTD’s assumptions don’t fit your data well:</p>
+<div class="sourceCode" id="cb83"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb83-1"><a href="#cb83-1" tabindex="-1"></a>visium <span class="ot">&lt;-</span> <span class="fu">RunCARD</span>(visium, <span class="at">reference =</span> pbmc_ref, <span class="at">celltype_col =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
+<span id="cb83-2"><a href="#cb83-2" tabindex="-1"></a><span class="fu">colnames</span>(visium<span class="sc">@</span>misc<span class="sc">$</span>card_weights)</span>
+<span id="cb83-3"><a href="#cb83-3" tabindex="-1"></a><span class="fu">SpatialFeaturePlot</span>(visium, <span class="at">features =</span> <span class="st">&quot;card_T_cell&quot;</span>)</span>
+<span id="cb83-4"><a href="#cb83-4" tabindex="-1"></a></span>
+<span id="cb83-5"><a href="#cb83-5" tabindex="-1"></a>visium <span class="ot">&lt;-</span> <span class="fu">RunSPOTlight</span>(visium, <span class="at">reference =</span> pbmc_ref, <span class="at">celltype_col =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
+<span id="cb83-6"><a href="#cb83-6" tabindex="-1"></a><span class="fu">colnames</span>(visium<span class="sc">@</span>misc<span class="sc">$</span>spotlight_weights)</span></code></pre></div>
+<p>Both mirror <code>RunRCTD()</code>’s output shape
+(<code>&lt;method&gt;_&lt;celltype&gt;</code> proportion columns, plus a
+<code>&lt;method&gt;_dominant</code> winner-takes-all label), and
+<code>RunSPOTlight()</code> computes marker genes internally via
+<code>FindAllMarkers()</code> if you don’t supply your own.</p>
+</div>
+<div id="comparing-deconvolution-methods-comparedeconvolution" class="section level3">
+<h3>12.10 Comparing Deconvolution Methods —
+<code>CompareDeconvolution()</code></h3>
+<p>Once you’ve run two or more of RCTD/CARD/SPOTlight on the same
+object, this checks how much they actually agree:</p>
+<div class="sourceCode" id="cb84"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb84-1"><a href="#cb84-1" tabindex="-1"></a>cmp <span class="ot">&lt;-</span> <span class="fu">CompareDeconvolution</span>(visium, <span class="at">method_1 =</span> <span class="st">&quot;rctd&quot;</span>, <span class="at">method_2 =</span> <span class="st">&quot;card&quot;</span>)</span>
+<span id="cb84-2"><a href="#cb84-2" tabindex="-1"></a>cmp<span class="sc">$</span>correlation      <span class="co"># per-cell-type correlation between the two methods&#39; proportions</span></span>
+<span id="cb84-3"><a href="#cb84-3" tabindex="-1"></a>cmp<span class="sc">$</span>plot</span></code></pre></div>
+<p>Real disagreement between methods on the same data is a legitimate
+reason to trust neither blindly – this is meant to surface that rather
+than paper over it.</p>
+</div>
+<div id="spatial-autocorrelation-spatialautocorrelation" class="section level3">
+<h3>12.11 Spatial Autocorrelation —
+<code>SpatialAutocorrelation()</code></h3>
+<p>Cleaner interface to
+<code>Seurat::FindSpatiallyVariableFeatures()</code>: runs Moran’s I (or
+mark-variogram), and returns a tidy ranked table instead of leaving the
+statistics buried in <code>visium[[assay]][[]]</code>:</p>
+<div class="sourceCode" id="cb85"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb85-1"><a href="#cb85-1" tabindex="-1"></a>svg <span class="ot">&lt;-</span> <span class="fu">SpatialAutocorrelation</span>(visium)</span>
+<span id="cb85-2"><a href="#cb85-2" tabindex="-1"></a><span class="fu">head</span>(svg<span class="sc">$</span>results)</span>
+<span id="cb85-3"><a href="#cb85-3" tabindex="-1"></a>svg<span class="sc">$</span>plot   <span class="co"># SpatialFeaturePlotFixed() of the top spatially variable genes</span></span></code></pre></div>
+</div>
+<div id="serial-section-alignment-alignspatialsamples" class="section level3">
+<h3>12.12 Serial-Section Alignment —
+<code>AlignSpatialSamples()</code></h3>
+<p>Registers tissue coordinates across serial sections onto a common
+reference frame using landmark points you’ve identified in each section
+(fiducials, tissue corners, or the same anatomical structure annotated
+per-section) – there’s no automatic registration without known
+correspondence, since that isn’t reliable in general:</p>
+<div class="sourceCode" id="cb86"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb86-1"><a href="#cb86-1" tabindex="-1"></a>landmarks <span class="ot">&lt;-</span> <span class="fu">list</span>(</span>
+<span id="cb86-2"><a href="#cb86-2" tabindex="-1"></a>  <span class="fu">matrix</span>(<span class="fu">c</span>(<span class="dv">100</span>, <span class="dv">120</span>, <span class="dv">400</span>, <span class="dv">410</span>, <span class="dv">90</span>, <span class="dv">500</span>, <span class="dv">95</span>, <span class="dv">505</span>), <span class="at">ncol =</span> <span class="dv">2</span>),  <span class="co"># sample 1 (reference)</span></span>
+<span id="cb86-3"><a href="#cb86-3" tabindex="-1"></a>  <span class="fu">matrix</span>(<span class="fu">c</span>(<span class="dv">105</span>, <span class="dv">130</span>, <span class="dv">395</span>, <span class="dv">420</span>, <span class="dv">85</span>, <span class="dv">495</span>, <span class="dv">100</span>, <span class="dv">510</span>), <span class="at">ncol =</span> <span class="dv">2</span>)  <span class="co"># sample 2</span></span>
+<span id="cb86-4"><a href="#cb86-4" tabindex="-1"></a>)</span>
+<span id="cb86-5"><a href="#cb86-5" tabindex="-1"></a>aligned <span class="ot">&lt;-</span> <span class="fu">AlignSpatialSamples</span>(<span class="fu">list</span>(<span class="at">s1 =</span> visium1, <span class="at">s2 =</span> visium2), <span class="at">landmarks =</span> landmarks)</span>
+<span id="cb86-6"><a href="#cb86-6" tabindex="-1"></a></span>
+<span id="cb86-7"><a href="#cb86-7" tabindex="-1"></a><span class="fu">ggplot</span>() <span class="sc">+</span></span>
+<span id="cb86-8"><a href="#cb86-8" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">data =</span> aligned<span class="sc">$</span>s1[[]], <span class="fu">aes</span>(aligned_x, aligned_y), <span class="at">color =</span> <span class="st">&quot;blue&quot;</span>) <span class="sc">+</span></span>
+<span id="cb86-9"><a href="#cb86-9" tabindex="-1"></a>  <span class="fu">geom_point</span>(<span class="at">data =</span> aligned<span class="sc">$</span>s2[[]], <span class="fu">aes</span>(aligned_x, aligned_y), <span class="at">color =</span> <span class="st">&quot;red&quot;</span>)</span></code></pre></div>
 <hr />
 </div>
 </div>
@@ -2199,26 +2369,26 @@ default) that selects the matching
 <code>genome</code> you request needs to be installed. Object names
 default to <code>basename(data_dirs)</code>; override with
 <code>object_names</code>:</p>
-<div class="sourceCode" id="cb79"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb79-1"><a href="#cb79-1" tabindex="-1"></a>atac_list <span class="ot">&lt;-</span> <span class="fu">CreateATACObjects</span>(</span>
-<span id="cb79-2"><a href="#cb79-2" tabindex="-1"></a>  <span class="at">data_dirs     =</span> <span class="fu">c</span>(<span class="st">&quot;data/atac/sample1&quot;</span>, <span class="st">&quot;data/atac/sample2&quot;</span>),</span>
-<span id="cb79-3"><a href="#cb79-3" tabindex="-1"></a>  <span class="at">add_treatment =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb79-4"><a href="#cb79-4" tabindex="-1"></a>  <span class="at">treatment     =</span> <span class="fu">c</span>(<span class="st">&quot;Vehicle&quot;</span>, <span class="st">&quot;DrugA&quot;</span>),</span>
-<span id="cb79-5"><a href="#cb79-5" tabindex="-1"></a>  <span class="at">genome        =</span> <span class="st">&quot;mm10&quot;</span>   <span class="co"># or &quot;hg38&quot; for human data</span></span>
-<span id="cb79-6"><a href="#cb79-6" tabindex="-1"></a>)</span>
-<span id="cb79-7"><a href="#cb79-7" tabindex="-1"></a><span class="fu">names</span>(atac_list)   <span class="co"># &quot;sample1&quot;, &quot;sample2&quot; -- from basename(data_dirs)</span></span>
-<span id="cb79-8"><a href="#cb79-8" tabindex="-1"></a></span>
-<span id="cb79-9"><a href="#cb79-9" tabindex="-1"></a><span class="co"># Custom names instead of basename(data_dirs)</span></span>
-<span id="cb79-10"><a href="#cb79-10" tabindex="-1"></a>atac_list <span class="ot">&lt;-</span> <span class="fu">CreateATACObjects</span>(</span>
-<span id="cb79-11"><a href="#cb79-11" tabindex="-1"></a>  <span class="at">data_dirs    =</span> <span class="fu">c</span>(<span class="st">&quot;data/atac/sample1&quot;</span>, <span class="st">&quot;data/atac/sample2&quot;</span>),</span>
-<span id="cb79-12"><a href="#cb79-12" tabindex="-1"></a>  <span class="at">object_names =</span> <span class="fu">c</span>(<span class="st">&quot;Vehicle_rep1&quot;</span>, <span class="st">&quot;DrugA_rep1&quot;</span>)</span>
-<span id="cb79-13"><a href="#cb79-13" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb87"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb87-1"><a href="#cb87-1" tabindex="-1"></a>atac_list <span class="ot">&lt;-</span> <span class="fu">CreateATACObjects</span>(</span>
+<span id="cb87-2"><a href="#cb87-2" tabindex="-1"></a>  <span class="at">data_dirs     =</span> <span class="fu">c</span>(<span class="st">&quot;data/atac/sample1&quot;</span>, <span class="st">&quot;data/atac/sample2&quot;</span>),</span>
+<span id="cb87-3"><a href="#cb87-3" tabindex="-1"></a>  <span class="at">add_treatment =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb87-4"><a href="#cb87-4" tabindex="-1"></a>  <span class="at">treatment     =</span> <span class="fu">c</span>(<span class="st">&quot;Vehicle&quot;</span>, <span class="st">&quot;DrugA&quot;</span>),</span>
+<span id="cb87-5"><a href="#cb87-5" tabindex="-1"></a>  <span class="at">genome        =</span> <span class="st">&quot;mm10&quot;</span>   <span class="co"># or &quot;hg38&quot; for human data</span></span>
+<span id="cb87-6"><a href="#cb87-6" tabindex="-1"></a>)</span>
+<span id="cb87-7"><a href="#cb87-7" tabindex="-1"></a><span class="fu">names</span>(atac_list)   <span class="co"># &quot;sample1&quot;, &quot;sample2&quot; -- from basename(data_dirs)</span></span>
+<span id="cb87-8"><a href="#cb87-8" tabindex="-1"></a></span>
+<span id="cb87-9"><a href="#cb87-9" tabindex="-1"></a><span class="co"># Custom names instead of basename(data_dirs)</span></span>
+<span id="cb87-10"><a href="#cb87-10" tabindex="-1"></a>atac_list <span class="ot">&lt;-</span> <span class="fu">CreateATACObjects</span>(</span>
+<span id="cb87-11"><a href="#cb87-11" tabindex="-1"></a>  <span class="at">data_dirs    =</span> <span class="fu">c</span>(<span class="st">&quot;data/atac/sample1&quot;</span>, <span class="st">&quot;data/atac/sample2&quot;</span>),</span>
+<span id="cb87-12"><a href="#cb87-12" tabindex="-1"></a>  <span class="at">object_names =</span> <span class="fu">c</span>(<span class="st">&quot;Vehicle_rep1&quot;</span>, <span class="st">&quot;DrugA_rep1&quot;</span>)</span>
+<span id="cb87-13"><a href="#cb87-13" tabindex="-1"></a>)</span></code></pre></div>
 <p>For interactive cutoff selection on ATAC QC metrics (fragment count,
 TSS enrichment, nucleosome signal), use:</p>
-<div class="sourceCode" id="cb80"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb80-1"><a href="#cb80-1" tabindex="-1"></a>atac_list <span class="ot">&lt;-</span> <span class="fu">CreateATACObjectsFilter</span>(</span>
-<span id="cb80-2"><a href="#cb80-2" tabindex="-1"></a>  <span class="at">data_dirs   =</span> <span class="fu">c</span>(<span class="st">&quot;data/atac/sample1&quot;</span>, <span class="st">&quot;data/atac/sample2&quot;</span>),</span>
-<span id="cb80-3"><a href="#cb80-3" tabindex="-1"></a>  <span class="at">interactive =</span> <span class="cn">TRUE</span>,</span>
-<span id="cb80-4"><a href="#cb80-4" tabindex="-1"></a>  <span class="at">genome      =</span> <span class="st">&quot;mm10&quot;</span></span>
-<span id="cb80-5"><a href="#cb80-5" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb88"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb88-1"><a href="#cb88-1" tabindex="-1"></a>atac_list <span class="ot">&lt;-</span> <span class="fu">CreateATACObjectsFilter</span>(</span>
+<span id="cb88-2"><a href="#cb88-2" tabindex="-1"></a>  <span class="at">data_dirs   =</span> <span class="fu">c</span>(<span class="st">&quot;data/atac/sample1&quot;</span>, <span class="st">&quot;data/atac/sample2&quot;</span>),</span>
+<span id="cb88-3"><a href="#cb88-3" tabindex="-1"></a>  <span class="at">interactive =</span> <span class="cn">TRUE</span>,</span>
+<span id="cb88-4"><a href="#cb88-4" tabindex="-1"></a>  <span class="at">genome      =</span> <span class="st">&quot;mm10&quot;</span></span>
+<span id="cb88-5"><a href="#cb88-5" tabindex="-1"></a>)</span></code></pre></div>
 <p>This is a two-function stub — for a complete scATAC-seq workflow (QC,
 LSI, cross-sample integration, gene activity scoring, motif enrichment,
 differential accessibility), see the dedicated <a href="SingleCellTools_vignette_atac.md"><code>SingleCellTools_vignette_atac.md</code></a>
@@ -2232,13 +2402,13 @@ vignette.</p>
 <code>.h5ad</code> files. Useful for hand-off to Python-based tools
 (scanpy, scVI, cellrank, CellPhoneDB) or for reading Python-produced
 data back into R.</p>
-<div class="sourceCode" id="cb81"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb81-1"><a href="#cb81-1" tabindex="-1"></a><span class="co"># Export to AnnData (writes .h5ad on disk)</span></span>
-<span id="cb81-2"><a href="#cb81-2" tabindex="-1"></a><span class="fu">ToAnnData</span>(integrated, <span class="at">file =</span> <span class="st">&quot;results/pbmc.h5ad&quot;</span>, <span class="at">assay =</span> <span class="st">&quot;RNA&quot;</span>, <span class="at">layer =</span> <span class="st">&quot;data&quot;</span>)</span>
-<span id="cb81-3"><a href="#cb81-3" tabindex="-1"></a></span>
-<span id="cb81-4"><a href="#cb81-4" tabindex="-1"></a><span class="co"># Read AnnData back to a Seurat object</span></span>
-<span id="cb81-5"><a href="#cb81-5" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">FromAnnData</span>(<span class="at">file =</span> <span class="st">&quot;data/tabula_sapiens/Lung.h5ad&quot;</span>,</span>
-<span id="cb81-6"><a href="#cb81-6" tabindex="-1"></a>                   <span class="at">reader =</span> <span class="st">&quot;python&quot;</span>,   <span class="co"># &quot;python&quot; (via reticulate) or &quot;R&quot; (via zellkonverter)</span></span>
-<span id="cb81-7"><a href="#cb81-7" tabindex="-1"></a>                   <span class="at">assay =</span> <span class="st">&quot;RNA&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb89"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb89-1"><a href="#cb89-1" tabindex="-1"></a><span class="co"># Export to AnnData (writes .h5ad on disk)</span></span>
+<span id="cb89-2"><a href="#cb89-2" tabindex="-1"></a><span class="fu">ToAnnData</span>(integrated, <span class="at">file =</span> <span class="st">&quot;results/pbmc.h5ad&quot;</span>, <span class="at">assay =</span> <span class="st">&quot;RNA&quot;</span>, <span class="at">layer =</span> <span class="st">&quot;data&quot;</span>)</span>
+<span id="cb89-3"><a href="#cb89-3" tabindex="-1"></a></span>
+<span id="cb89-4"><a href="#cb89-4" tabindex="-1"></a><span class="co"># Read AnnData back to a Seurat object</span></span>
+<span id="cb89-5"><a href="#cb89-5" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">FromAnnData</span>(<span class="at">file =</span> <span class="st">&quot;data/tabula_sapiens/Lung.h5ad&quot;</span>,</span>
+<span id="cb89-6"><a href="#cb89-6" tabindex="-1"></a>                   <span class="at">reader =</span> <span class="st">&quot;python&quot;</span>,   <span class="co"># &quot;python&quot; (via reticulate) or &quot;R&quot; (via zellkonverter)</span></span>
+<span id="cb89-7"><a href="#cb89-7" tabindex="-1"></a>                   <span class="at">assay =</span> <span class="st">&quot;RNA&quot;</span>)</span></code></pre></div>
 <p>The <code>reader = &quot;python&quot;</code> path uses <code>reticulate</code>
 + <code>anndata</code> (through <code>basilisk</code> when available).
 The <code>reader = &quot;R&quot;</code> path uses
@@ -2247,10 +2417,10 @@ the case where <code>as.Seurat</code> fails on Seurat v5 by building the
 object manually from the underlying SCE assays, colData, and
 reducedDims.</p>
 <p>Batch conversion of all <code>.h5ad</code> files in a directory:</p>
-<div class="sourceCode" id="cb82"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb82-1"><a href="#cb82-1" tabindex="-1"></a>files <span class="ot">&lt;-</span> <span class="fu">list.files</span>(<span class="st">&quot;data/tabula_sapiens&quot;</span>, <span class="at">pattern =</span> <span class="st">&quot;</span><span class="sc">\\</span><span class="st">.h5ad$&quot;</span>,</span>
-<span id="cb82-2"><a href="#cb82-2" tabindex="-1"></a>                    <span class="at">full.names =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb82-3"><a href="#cb82-3" tabindex="-1"></a>objs  <span class="ot">&lt;-</span> <span class="fu">lapply</span>(files, FromAnnData)</span>
-<span id="cb82-4"><a href="#cb82-4" tabindex="-1"></a><span class="fu">names</span>(objs) <span class="ot">&lt;-</span> <span class="fu">sub</span>(<span class="st">&quot;</span><span class="sc">\\</span><span class="st">.h5ad$&quot;</span>, <span class="st">&quot;&quot;</span>, <span class="fu">basename</span>(files))</span></code></pre></div>
+<div class="sourceCode" id="cb90"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb90-1"><a href="#cb90-1" tabindex="-1"></a>files <span class="ot">&lt;-</span> <span class="fu">list.files</span>(<span class="st">&quot;data/tabula_sapiens&quot;</span>, <span class="at">pattern =</span> <span class="st">&quot;</span><span class="sc">\\</span><span class="st">.h5ad$&quot;</span>,</span>
+<span id="cb90-2"><a href="#cb90-2" tabindex="-1"></a>                    <span class="at">full.names =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb90-3"><a href="#cb90-3" tabindex="-1"></a>objs  <span class="ot">&lt;-</span> <span class="fu">lapply</span>(files, FromAnnData)</span>
+<span id="cb90-4"><a href="#cb90-4" tabindex="-1"></a><span class="fu">names</span>(objs) <span class="ot">&lt;-</span> <span class="fu">sub</span>(<span class="st">&quot;</span><span class="sc">\\</span><span class="st">.h5ad$&quot;</span>, <span class="st">&quot;&quot;</span>, <span class="fu">basename</span>(files))</span></code></pre></div>
 <hr />
 </div>
 <div id="reproducibility" class="section level2">
@@ -2264,14 +2434,14 @@ reductions present, metadata column names, cell/gene counts, and —
 optionally — the git SHA and dirty flag of the calling script directory.
 Future-you (or a reviewer) can inspect the sidecar without loading the
 RDS.</p>
-<div class="sourceCode" id="cb83"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb83-1"><a href="#cb83-1" tabindex="-1"></a><span class="fu">SaveWithProvenance</span>(</span>
-<span id="cb83-2"><a href="#cb83-2" tabindex="-1"></a>  integrated,</span>
-<span id="cb83-3"><a href="#cb83-3" tabindex="-1"></a>  <span class="at">file    =</span> <span class="st">&quot;results/pbmc_annotated.rds&quot;</span>,</span>
-<span id="cb83-4"><a href="#cb83-4" tabindex="-1"></a>  <span class="at">git_dir =</span> <span class="fu">getwd</span>(),</span>
-<span id="cb83-5"><a href="#cb83-5" tabindex="-1"></a>  <span class="at">extra   =</span> <span class="fu">list</span>(<span class="at">analyst =</span> <span class="st">&quot;K. Evensen&quot;</span>, <span class="at">project =</span> <span class="st">&quot;study42&quot;</span>)</span>
-<span id="cb83-6"><a href="#cb83-6" tabindex="-1"></a>)</span>
-<span id="cb83-7"><a href="#cb83-7" tabindex="-1"></a><span class="co"># Writes results/pbmc_annotated.rds AND</span></span>
-<span id="cb83-8"><a href="#cb83-8" tabindex="-1"></a><span class="co">#        results/pbmc_annotated_provenance.json</span></span></code></pre></div>
+<div class="sourceCode" id="cb91"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb91-1"><a href="#cb91-1" tabindex="-1"></a><span class="fu">SaveWithProvenance</span>(</span>
+<span id="cb91-2"><a href="#cb91-2" tabindex="-1"></a>  integrated,</span>
+<span id="cb91-3"><a href="#cb91-3" tabindex="-1"></a>  <span class="at">file    =</span> <span class="st">&quot;results/pbmc_annotated.rds&quot;</span>,</span>
+<span id="cb91-4"><a href="#cb91-4" tabindex="-1"></a>  <span class="at">git_dir =</span> <span class="fu">getwd</span>(),</span>
+<span id="cb91-5"><a href="#cb91-5" tabindex="-1"></a>  <span class="at">extra   =</span> <span class="fu">list</span>(<span class="at">analyst =</span> <span class="st">&quot;K. Evensen&quot;</span>, <span class="at">project =</span> <span class="st">&quot;study42&quot;</span>)</span>
+<span id="cb91-6"><a href="#cb91-6" tabindex="-1"></a>)</span>
+<span id="cb91-7"><a href="#cb91-7" tabindex="-1"></a><span class="co"># Writes results/pbmc_annotated.rds AND</span></span>
+<span id="cb91-8"><a href="#cb91-8" tabindex="-1"></a><span class="co">#        results/pbmc_annotated_provenance.json</span></span></code></pre></div>
 </div>
 <div id="cellsuitesummary" class="section level3">
 <h3>15.2 <code>CellSuiteSummary()</code></h3>
@@ -2279,11 +2449,11 @@ RDS.</p>
 per-cluster and per-sample counts, standard QC metric summaries, and
 optionally top markers per cluster. Suitable for a README, a paper
 method section, or a hand-off document.</p>
-<div class="sourceCode" id="cb84"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb84-1"><a href="#cb84-1" tabindex="-1"></a>s <span class="ot">&lt;-</span> <span class="fu">CellSuiteSummary</span>(integrated,</span>
-<span id="cb84-2"><a href="#cb84-2" tabindex="-1"></a>                      <span class="at">cluster_col =</span> <span class="st">&quot;cell_type&quot;</span>,</span>
-<span id="cb84-3"><a href="#cb84-3" tabindex="-1"></a>                      <span class="at">sample_col  =</span> <span class="st">&quot;orig.ident&quot;</span>,</span>
-<span id="cb84-4"><a href="#cb84-4" tabindex="-1"></a>                      <span class="at">top_markers =</span> <span class="dv">5</span>)</span>
-<span id="cb84-5"><a href="#cb84-5" tabindex="-1"></a><span class="fu">print</span>(s)</span></code></pre></div>
+<div class="sourceCode" id="cb92"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb92-1"><a href="#cb92-1" tabindex="-1"></a>s <span class="ot">&lt;-</span> <span class="fu">CellSuiteSummary</span>(integrated,</span>
+<span id="cb92-2"><a href="#cb92-2" tabindex="-1"></a>                      <span class="at">cluster_col =</span> <span class="st">&quot;cell_type&quot;</span>,</span>
+<span id="cb92-3"><a href="#cb92-3" tabindex="-1"></a>                      <span class="at">sample_col  =</span> <span class="st">&quot;orig.ident&quot;</span>,</span>
+<span id="cb92-4"><a href="#cb92-4" tabindex="-1"></a>                      <span class="at">top_markers =</span> <span class="dv">5</span>)</span>
+<span id="cb92-5"><a href="#cb92-5" tabindex="-1"></a><span class="fu">print</span>(s)</span></code></pre></div>
 <p>Sample output:</p>
 <pre><code>Seurat object summary
 ---------------------------------------------
@@ -2315,15 +2485,15 @@ QC metric summaries
 <p>Before merging objects from different sources, verify that gene
 identifiers are in the same format. Mixed symbol/Ensembl objects will
 silently lose most genes at merge.</p>
-<div class="sourceCode" id="cb86"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb86-1"><a href="#cb86-1" tabindex="-1"></a><span class="co"># Check a single object</span></span>
-<span id="cb86-2"><a href="#cb86-2" tabindex="-1"></a><span class="fu">detect_gene_id_type</span>(seurat_list[[<span class="st">&quot;Veh1&quot;</span>]])</span>
-<span id="cb86-3"><a href="#cb86-3" tabindex="-1"></a><span class="co">#&gt; [1] &quot;MGI symbol&quot;   # or &quot;HGNC symbol&quot;, &quot;Ensembl&quot;, &quot;RefSeq&quot;, &quot;Entrez&quot;</span></span>
-<span id="cb86-4"><a href="#cb86-4" tabindex="-1"></a></span>
-<span id="cb86-5"><a href="#cb86-5" tabindex="-1"></a><span class="co"># Check across an entire list — catches mismatches before they cost you</span></span>
-<span id="cb86-6"><a href="#cb86-6" tabindex="-1"></a><span class="fu">check_gene_ids_across_objects</span>(seurat_list)</span></code></pre></div>
+<div class="sourceCode" id="cb94"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb94-1"><a href="#cb94-1" tabindex="-1"></a><span class="co"># Check a single object</span></span>
+<span id="cb94-2"><a href="#cb94-2" tabindex="-1"></a><span class="fu">detect_gene_id_type</span>(seurat_list[[<span class="st">&quot;Veh1&quot;</span>]])</span>
+<span id="cb94-3"><a href="#cb94-3" tabindex="-1"></a><span class="co">#&gt; [1] &quot;MGI symbol&quot;   # or &quot;HGNC symbol&quot;, &quot;Ensembl&quot;, &quot;RefSeq&quot;, &quot;Entrez&quot;</span></span>
+<span id="cb94-4"><a href="#cb94-4" tabindex="-1"></a></span>
+<span id="cb94-5"><a href="#cb94-5" tabindex="-1"></a><span class="co"># Check across an entire list — catches mismatches before they cost you</span></span>
+<span id="cb94-6"><a href="#cb94-6" tabindex="-1"></a><span class="fu">check_gene_ids_across_objects</span>(seurat_list)</span></code></pre></div>
 <p><code>DetectGenes()</code> provides bulk detection and quality flags
 on a specific feature set:</p>
-<div class="sourceCode" id="cb87"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb87-1"><a href="#cb87-1" tabindex="-1"></a><span class="fu">DetectGenes</span>(integrated, <span class="at">genes =</span> <span class="fu">c</span>(<span class="st">&quot;Sftpc&quot;</span>, <span class="st">&quot;Ager&quot;</span>, <span class="st">&quot;ENSMUG00000001234&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb95"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb95-1"><a href="#cb95-1" tabindex="-1"></a><span class="fu">DetectGenes</span>(integrated, <span class="at">genes =</span> <span class="fu">c</span>(<span class="st">&quot;Sftpc&quot;</span>, <span class="st">&quot;Ager&quot;</span>, <span class="st">&quot;ENSMUG00000001234&quot;</span>))</span></code></pre></div>
 <hr />
 </div>
 <div id="cell-cycle-scoring" class="section level3">
@@ -2331,17 +2501,17 @@ on a specific feature set:</p>
 <p><code>assign_cell_cycle_phase()</code> uses UCell module scoring
 (rather than Seurat’s <code>CellCycleScoring</code>) and is therefore
 more robust on datasets with lower sequencing depth.</p>
-<div class="sourceCode" id="cb88"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb88-1"><a href="#cb88-1" tabindex="-1"></a><span class="co"># Requires mouse S and G2M gene lists</span></span>
-<span id="cb88-2"><a href="#cb88-2" tabindex="-1"></a><span class="co"># The function uses built-in gene sets from Seurat by default</span></span>
-<span id="cb88-3"><a href="#cb88-3" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">assign_cell_cycle_phase</span>(integrated)</span>
-<span id="cb88-4"><a href="#cb88-4" tabindex="-1"></a></span>
-<span id="cb88-5"><a href="#cb88-5" tabindex="-1"></a><span class="co"># New metadata columns: S.Score, G2M.Score, Phase</span></span>
-<span id="cb88-6"><a href="#cb88-6" tabindex="-1"></a><span class="fu">table</span>(integrated<span class="sc">$</span>Phase)</span>
-<span id="cb88-7"><a href="#cb88-7" tabindex="-1"></a><span class="co">#&gt;  G1  G2M    S</span></span>
-<span id="cb88-8"><a href="#cb88-8" tabindex="-1"></a><span class="co">#&gt; 4021  812 1023</span></span>
-<span id="cb88-9"><a href="#cb88-9" tabindex="-1"></a></span>
-<span id="cb88-10"><a href="#cb88-10" tabindex="-1"></a><span class="co"># Regress out cell cycle in a downstream normalization</span></span>
-<span id="cb88-11"><a href="#cb88-11" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">SCTransform</span>(integrated, <span class="at">vars.to.regress =</span> <span class="fu">c</span>(<span class="st">&quot;percent.mt&quot;</span>, <span class="st">&quot;S.Score&quot;</span>, <span class="st">&quot;G2M.Score&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb96"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb96-1"><a href="#cb96-1" tabindex="-1"></a><span class="co"># Requires mouse S and G2M gene lists</span></span>
+<span id="cb96-2"><a href="#cb96-2" tabindex="-1"></a><span class="co"># The function uses built-in gene sets from Seurat by default</span></span>
+<span id="cb96-3"><a href="#cb96-3" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">assign_cell_cycle_phase</span>(integrated)</span>
+<span id="cb96-4"><a href="#cb96-4" tabindex="-1"></a></span>
+<span id="cb96-5"><a href="#cb96-5" tabindex="-1"></a><span class="co"># New metadata columns: S.Score, G2M.Score, Phase</span></span>
+<span id="cb96-6"><a href="#cb96-6" tabindex="-1"></a><span class="fu">table</span>(integrated<span class="sc">$</span>Phase)</span>
+<span id="cb96-7"><a href="#cb96-7" tabindex="-1"></a><span class="co">#&gt;  G1  G2M    S</span></span>
+<span id="cb96-8"><a href="#cb96-8" tabindex="-1"></a><span class="co">#&gt; 4021  812 1023</span></span>
+<span id="cb96-9"><a href="#cb96-9" tabindex="-1"></a></span>
+<span id="cb96-10"><a href="#cb96-10" tabindex="-1"></a><span class="co"># Regress out cell cycle in a downstream normalization</span></span>
+<span id="cb96-11"><a href="#cb96-11" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">SCTransform</span>(integrated, <span class="at">vars.to.regress =</span> <span class="fu">c</span>(<span class="st">&quot;percent.mt&quot;</span>, <span class="st">&quot;S.Score&quot;</span>, <span class="st">&quot;G2M.Score&quot;</span>))</span></code></pre></div>
 <hr />
 </div>
 <div id="spatial-niche-assays" class="section level3">
@@ -2350,41 +2520,41 @@ more robust on datasets with lower sequencing depth.</p>
 neighborhood (“niche”) assay across a list of objects, then clusters
 niches with mini-batch k-means. This is useful for identifying recurring
 spatial patterns across multiple tissue sections.</p>
-<div class="sourceCode" id="cb89"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb89-1"><a href="#cb89-1" tabindex="-1"></a>visium_list <span class="ot">&lt;-</span> <span class="fu">BuildMultipleNicheAssays</span>(</span>
-<span id="cb89-2"><a href="#cb89-2" tabindex="-1"></a>  <span class="at">seurat_list     =</span> visium_list,</span>
-<span id="cb89-3"><a href="#cb89-3" tabindex="-1"></a>  <span class="at">neighbors       =</span> <span class="dv">6</span>,     <span class="co"># spots to include in each neighborhood</span></span>
-<span id="cb89-4"><a href="#cb89-4" tabindex="-1"></a>  <span class="at">k               =</span> <span class="dv">8</span>,     <span class="co"># number of niche clusters</span></span>
-<span id="cb89-5"><a href="#cb89-5" tabindex="-1"></a>  <span class="at">assay           =</span> <span class="st">&quot;SCT&quot;</span></span>
-<span id="cb89-6"><a href="#cb89-6" tabindex="-1"></a>)</span>
-<span id="cb89-7"><a href="#cb89-7" tabindex="-1"></a></span>
-<span id="cb89-8"><a href="#cb89-8" tabindex="-1"></a><span class="co"># A new &quot;niche&quot; assay and &quot;niche_cluster&quot; metadata column are added to each object</span></span>
-<span id="cb89-9"><a href="#cb89-9" tabindex="-1"></a><span class="fu">SpatialDimPlot</span>(visium_list[[<span class="st">&quot;S1&quot;</span>]], <span class="at">group.by =</span> <span class="st">&quot;niche_cluster&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb97"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb97-1"><a href="#cb97-1" tabindex="-1"></a>visium_list <span class="ot">&lt;-</span> <span class="fu">BuildMultipleNicheAssays</span>(</span>
+<span id="cb97-2"><a href="#cb97-2" tabindex="-1"></a>  <span class="at">seurat_list     =</span> visium_list,</span>
+<span id="cb97-3"><a href="#cb97-3" tabindex="-1"></a>  <span class="at">neighbors       =</span> <span class="dv">6</span>,     <span class="co"># spots to include in each neighborhood</span></span>
+<span id="cb97-4"><a href="#cb97-4" tabindex="-1"></a>  <span class="at">k               =</span> <span class="dv">8</span>,     <span class="co"># number of niche clusters</span></span>
+<span id="cb97-5"><a href="#cb97-5" tabindex="-1"></a>  <span class="at">assay           =</span> <span class="st">&quot;SCT&quot;</span></span>
+<span id="cb97-6"><a href="#cb97-6" tabindex="-1"></a>)</span>
+<span id="cb97-7"><a href="#cb97-7" tabindex="-1"></a></span>
+<span id="cb97-8"><a href="#cb97-8" tabindex="-1"></a><span class="co"># A new &quot;niche&quot; assay and &quot;niche_cluster&quot; metadata column are added to each object</span></span>
+<span id="cb97-9"><a href="#cb97-9" tabindex="-1"></a><span class="fu">SpatialDimPlot</span>(visium_list[[<span class="st">&quot;S1&quot;</span>]], <span class="at">group.by =</span> <span class="st">&quot;niche_cluster&quot;</span>)</span></code></pre></div>
 <hr />
 </div>
 <div id="spatial-polygon-tools" class="section level3">
 <h3>16.4 Spatial Polygon Tools</h3>
 <p>These functions support region-of-interest (ROI) analysis in Xenium
 and other spatial modalities.</p>
-<div class="sourceCode" id="cb90"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb90-1"><a href="#cb90-1" tabindex="-1"></a><span class="co"># Pull tissue coordinates across all images in an object</span></span>
-<span id="cb90-2"><a href="#cb90-2" tabindex="-1"></a>coords <span class="ot">&lt;-</span> <span class="fu">get_all_coords</span>(integrated_xenium)</span>
-<span id="cb90-3"><a href="#cb90-3" tabindex="-1"></a></span>
-<span id="cb90-4"><a href="#cb90-4" tabindex="-1"></a><span class="co"># Parse polygon definitions (e.g., from a JSON or CSV exported from Xenium Explorer)</span></span>
-<span id="cb90-5"><a href="#cb90-5" tabindex="-1"></a>polys <span class="ot">&lt;-</span> <span class="fu">parse_polygons</span>(<span class="st">&quot;my_rois.json&quot;</span>)</span>
-<span id="cb90-6"><a href="#cb90-6" tabindex="-1"></a></span>
-<span id="cb90-7"><a href="#cb90-7" tabindex="-1"></a><span class="co"># Identify which cells fall inside a polygon</span></span>
-<span id="cb90-8"><a href="#cb90-8" tabindex="-1"></a>cells_in_roi <span class="ot">&lt;-</span> <span class="fu">get_cells_in_polygon</span>(</span>
-<span id="cb90-9"><a href="#cb90-9" tabindex="-1"></a>  <span class="at">coords  =</span> coords,</span>
-<span id="cb90-10"><a href="#cb90-10" tabindex="-1"></a>  <span class="at">polygon =</span> polys[[<span class="st">&quot;ROI_1&quot;</span>]]</span>
-<span id="cb90-11"><a href="#cb90-11" tabindex="-1"></a>)</span>
-<span id="cb90-12"><a href="#cb90-12" tabindex="-1"></a></span>
-<span id="cb90-13"><a href="#cb90-13" tabindex="-1"></a><span class="co"># Subset the object to those cells</span></span>
-<span id="cb90-14"><a href="#cb90-14" tabindex="-1"></a>roi_obj <span class="ot">&lt;-</span> <span class="fu">subset_opt</span>(integrated_xenium, <span class="at">cells =</span> cells_in_roi)</span></code></pre></div>
+<div class="sourceCode" id="cb98"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb98-1"><a href="#cb98-1" tabindex="-1"></a><span class="co"># Pull tissue coordinates across all images in an object</span></span>
+<span id="cb98-2"><a href="#cb98-2" tabindex="-1"></a>coords <span class="ot">&lt;-</span> <span class="fu">get_all_coords</span>(integrated_xenium)</span>
+<span id="cb98-3"><a href="#cb98-3" tabindex="-1"></a></span>
+<span id="cb98-4"><a href="#cb98-4" tabindex="-1"></a><span class="co"># Parse polygon definitions (e.g., from a JSON or CSV exported from Xenium Explorer)</span></span>
+<span id="cb98-5"><a href="#cb98-5" tabindex="-1"></a>polys <span class="ot">&lt;-</span> <span class="fu">parse_polygons</span>(<span class="st">&quot;my_rois.json&quot;</span>)</span>
+<span id="cb98-6"><a href="#cb98-6" tabindex="-1"></a></span>
+<span id="cb98-7"><a href="#cb98-7" tabindex="-1"></a><span class="co"># Identify which cells fall inside a polygon</span></span>
+<span id="cb98-8"><a href="#cb98-8" tabindex="-1"></a>cells_in_roi <span class="ot">&lt;-</span> <span class="fu">get_cells_in_polygon</span>(</span>
+<span id="cb98-9"><a href="#cb98-9" tabindex="-1"></a>  <span class="at">coords  =</span> coords,</span>
+<span id="cb98-10"><a href="#cb98-10" tabindex="-1"></a>  <span class="at">polygon =</span> polys[[<span class="st">&quot;ROI_1&quot;</span>]]</span>
+<span id="cb98-11"><a href="#cb98-11" tabindex="-1"></a>)</span>
+<span id="cb98-12"><a href="#cb98-12" tabindex="-1"></a></span>
+<span id="cb98-13"><a href="#cb98-13" tabindex="-1"></a><span class="co"># Subset the object to those cells</span></span>
+<span id="cb98-14"><a href="#cb98-14" tabindex="-1"></a>roi_obj <span class="ot">&lt;-</span> <span class="fu">subset_opt</span>(integrated_xenium, <span class="at">cells =</span> cells_in_roi)</span></code></pre></div>
 <p><code>subset_opt()</code> is a drop-in replacement for
 <code>subset()</code> that keeps spatial FOVs and images synchronized
 with the retained cells — preventing the “stale image” errors that
 <code>subset()</code> can produce on Xenium and Visium objects.</p>
-<div class="sourceCode" id="cb91"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb91-1"><a href="#cb91-1" tabindex="-1"></a><span class="co"># Always prefer subset_opt() over subset() for spatial objects</span></span>
-<span id="cb91-2"><a href="#cb91-2" tabindex="-1"></a>clean <span class="ot">&lt;-</span> <span class="fu">subset_opt</span>(integrated_xenium, seurat_clusters <span class="sc">%in%</span> <span class="fu">c</span>(<span class="st">&quot;0&quot;</span>, <span class="st">&quot;1&quot;</span>, <span class="st">&quot;3&quot;</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb99"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb99-1"><a href="#cb99-1" tabindex="-1"></a><span class="co"># Always prefer subset_opt() over subset() for spatial objects</span></span>
+<span id="cb99-2"><a href="#cb99-2" tabindex="-1"></a>clean <span class="ot">&lt;-</span> <span class="fu">subset_opt</span>(integrated_xenium, seurat_clusters <span class="sc">%in%</span> <span class="fu">c</span>(<span class="st">&quot;0&quot;</span>, <span class="st">&quot;1&quot;</span>, <span class="st">&quot;3&quot;</span>))</span></code></pre></div>
 <p><strong>Segmentation polygon plots</strong> —
 <code>get_polygon_coords()</code> / <code>PlotPolygons()</code> /
 <code>stack_polygons()</code> / <code>collect_legend()</code></p>
@@ -2394,30 +2564,30 @@ CosMx, MERFISH; anywhere <code>Boundaries(obj[[image]])</code> includes
 <code>PlotPolygons()</code> draws actual cell shapes colored by any
 feature, as a more flexible alternative to
 <code>Seurat::ImageFeaturePlot()</code>/<code>ImageDimPlot()</code>:</p>
-<div class="sourceCode" id="cb92"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb92-1"><a href="#cb92-1" tabindex="-1"></a><span class="co"># Per-vertex polygon coordinates for one FOV, joined with a metadata column</span></span>
-<span id="cb92-2"><a href="#cb92-2" tabindex="-1"></a>poly <span class="ot">&lt;-</span> <span class="fu">get_polygon_coords</span>(integrated_xenium, <span class="at">image =</span> <span class="st">&quot;fov1&quot;</span>, <span class="at">meta_cols =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
-<span id="cb92-3"><a href="#cb92-3" tabindex="-1"></a></span>
-<span id="cb92-4"><a href="#cb92-4" tabindex="-1"></a><span class="co"># Continuous or discrete feature, auto-detected</span></span>
-<span id="cb92-5"><a href="#cb92-5" tabindex="-1"></a><span class="fu">PlotPolygons</span>(poly, <span class="at">feature =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
-<span id="cb92-6"><a href="#cb92-6" tabindex="-1"></a></span>
-<span id="cb92-7"><a href="#cb92-7" tabindex="-1"></a><span class="co"># It&#39;s a plain ggplot, fully chainable</span></span>
-<span id="cb92-8"><a href="#cb92-8" tabindex="-1"></a><span class="fu">PlotPolygons</span>(poly, <span class="at">feature =</span> <span class="st">&quot;cell_type&quot;</span>) <span class="sc">+</span></span>
-<span id="cb92-9"><a href="#cb92-9" tabindex="-1"></a>  ggplot2<span class="sc">::</span><span class="fu">ggtitle</span>(<span class="st">&quot;Cell types, fov1&quot;</span>)</span></code></pre></div>
+<div class="sourceCode" id="cb100"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb100-1"><a href="#cb100-1" tabindex="-1"></a><span class="co"># Per-vertex polygon coordinates for one FOV, joined with a metadata column</span></span>
+<span id="cb100-2"><a href="#cb100-2" tabindex="-1"></a>poly <span class="ot">&lt;-</span> <span class="fu">get_polygon_coords</span>(integrated_xenium, <span class="at">image =</span> <span class="st">&quot;fov1&quot;</span>, <span class="at">meta_cols =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
+<span id="cb100-3"><a href="#cb100-3" tabindex="-1"></a></span>
+<span id="cb100-4"><a href="#cb100-4" tabindex="-1"></a><span class="co"># Continuous or discrete feature, auto-detected</span></span>
+<span id="cb100-5"><a href="#cb100-5" tabindex="-1"></a><span class="fu">PlotPolygons</span>(poly, <span class="at">feature =</span> <span class="st">&quot;cell_type&quot;</span>)</span>
+<span id="cb100-6"><a href="#cb100-6" tabindex="-1"></a></span>
+<span id="cb100-7"><a href="#cb100-7" tabindex="-1"></a><span class="co"># It&#39;s a plain ggplot, fully chainable</span></span>
+<span id="cb100-8"><a href="#cb100-8" tabindex="-1"></a><span class="fu">PlotPolygons</span>(poly, <span class="at">feature =</span> <span class="st">&quot;cell_type&quot;</span>) <span class="sc">+</span></span>
+<span id="cb100-9"><a href="#cb100-9" tabindex="-1"></a>  ggplot2<span class="sc">::</span><span class="fu">ggtitle</span>(<span class="st">&quot;Cell types, fov1&quot;</span>)</span></code></pre></div>
 <p>Layer several differently-colored subsets into one composite
 (e.g. two cell types on two different color gradients) with
 <code>stack_polygons()</code> + <code>collect_legend()</code>:</p>
-<div class="sourceCode" id="cb93"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb93-1"><a href="#cb93-1" tabindex="-1"></a>bg    <span class="ot">&lt;-</span> <span class="fu">PlotPolygons</span>(poly, <span class="at">background =</span> <span class="st">&quot;grey90&quot;</span>)</span>
-<span id="cb93-2"><a href="#cb93-2" tabindex="-1"></a>tcell <span class="ot">&lt;-</span> <span class="fu">PlotPolygons</span>(<span class="fu">subset</span>(poly, cell_type <span class="sc">==</span> <span class="st">&quot;T cell&quot;</span>),</span>
-<span id="cb93-3"><a href="#cb93-3" tabindex="-1"></a>                      <span class="at">feature =</span> <span class="st">&quot;Cd3e&quot;</span>, <span class="at">colors =</span> <span class="fu">c</span>(<span class="st">&quot;white&quot;</span>, <span class="st">&quot;red&quot;</span>))</span>
-<span id="cb93-4"><a href="#cb93-4" tabindex="-1"></a>bcell <span class="ot">&lt;-</span> <span class="fu">PlotPolygons</span>(<span class="fu">subset</span>(poly, cell_type <span class="sc">==</span> <span class="st">&quot;B cell&quot;</span>),</span>
-<span id="cb93-5"><a href="#cb93-5" tabindex="-1"></a>                      <span class="at">feature =</span> <span class="st">&quot;Cd19&quot;</span>, <span class="at">colors =</span> <span class="fu">c</span>(<span class="st">&quot;white&quot;</span>, <span class="st">&quot;blue&quot;</span>))</span>
-<span id="cb93-6"><a href="#cb93-6" tabindex="-1"></a></span>
-<span id="cb93-7"><a href="#cb93-7" tabindex="-1"></a>overlay <span class="ot">&lt;-</span> <span class="fu">stack_polygons</span>(bg, poly, <span class="at">first =</span> <span class="cn">TRUE</span>) <span class="sc">+</span></span>
-<span id="cb93-8"><a href="#cb93-8" tabindex="-1"></a>  <span class="fu">stack_polygons</span>(tcell, poly) <span class="sc">+</span></span>
-<span id="cb93-9"><a href="#cb93-9" tabindex="-1"></a>  <span class="fu">stack_polygons</span>(bcell, poly)</span>
-<span id="cb93-10"><a href="#cb93-10" tabindex="-1"></a></span>
-<span id="cb93-11"><a href="#cb93-11" tabindex="-1"></a>legends <span class="ot">&lt;-</span> patchwork<span class="sc">::</span><span class="fu">wrap_plots</span>(<span class="fu">collect_legend</span>(tcell), <span class="fu">collect_legend</span>(bcell), <span class="at">ncol =</span> <span class="dv">1</span>)</span>
-<span id="cb93-12"><a href="#cb93-12" tabindex="-1"></a>overlay <span class="sc">+</span> legends <span class="sc">+</span> patchwork<span class="sc">::</span><span class="fu">plot_layout</span>(<span class="at">widths =</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="fl">0.25</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb101"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb101-1"><a href="#cb101-1" tabindex="-1"></a>bg    <span class="ot">&lt;-</span> <span class="fu">PlotPolygons</span>(poly, <span class="at">background =</span> <span class="st">&quot;grey90&quot;</span>)</span>
+<span id="cb101-2"><a href="#cb101-2" tabindex="-1"></a>tcell <span class="ot">&lt;-</span> <span class="fu">PlotPolygons</span>(<span class="fu">subset</span>(poly, cell_type <span class="sc">==</span> <span class="st">&quot;T cell&quot;</span>),</span>
+<span id="cb101-3"><a href="#cb101-3" tabindex="-1"></a>                      <span class="at">feature =</span> <span class="st">&quot;Cd3e&quot;</span>, <span class="at">colors =</span> <span class="fu">c</span>(<span class="st">&quot;white&quot;</span>, <span class="st">&quot;red&quot;</span>))</span>
+<span id="cb101-4"><a href="#cb101-4" tabindex="-1"></a>bcell <span class="ot">&lt;-</span> <span class="fu">PlotPolygons</span>(<span class="fu">subset</span>(poly, cell_type <span class="sc">==</span> <span class="st">&quot;B cell&quot;</span>),</span>
+<span id="cb101-5"><a href="#cb101-5" tabindex="-1"></a>                      <span class="at">feature =</span> <span class="st">&quot;Cd19&quot;</span>, <span class="at">colors =</span> <span class="fu">c</span>(<span class="st">&quot;white&quot;</span>, <span class="st">&quot;blue&quot;</span>))</span>
+<span id="cb101-6"><a href="#cb101-6" tabindex="-1"></a></span>
+<span id="cb101-7"><a href="#cb101-7" tabindex="-1"></a>overlay <span class="ot">&lt;-</span> <span class="fu">stack_polygons</span>(bg, poly, <span class="at">first =</span> <span class="cn">TRUE</span>) <span class="sc">+</span></span>
+<span id="cb101-8"><a href="#cb101-8" tabindex="-1"></a>  <span class="fu">stack_polygons</span>(tcell, poly) <span class="sc">+</span></span>
+<span id="cb101-9"><a href="#cb101-9" tabindex="-1"></a>  <span class="fu">stack_polygons</span>(bcell, poly)</span>
+<span id="cb101-10"><a href="#cb101-10" tabindex="-1"></a></span>
+<span id="cb101-11"><a href="#cb101-11" tabindex="-1"></a>legends <span class="ot">&lt;-</span> patchwork<span class="sc">::</span><span class="fu">wrap_plots</span>(<span class="fu">collect_legend</span>(tcell), <span class="fu">collect_legend</span>(bcell), <span class="at">ncol =</span> <span class="dv">1</span>)</span>
+<span id="cb101-12"><a href="#cb101-12" tabindex="-1"></a>overlay <span class="sc">+</span> legends <span class="sc">+</span> patchwork<span class="sc">::</span><span class="fu">plot_layout</span>(<span class="at">widths =</span> <span class="fu">c</span>(<span class="dv">1</span>, <span class="fl">0.25</span>))</span></code></pre></div>
 <p><code>stack_polygons()</code> pins every layer to the same coordinate
 range and strips its legend/titles so stacking doesn’t shift the panel;
 <code>collect_legend()</code> pulls each stripped legend back out so it
@@ -2429,24 +2599,137 @@ can be laid out separately alongside the combined overlay.</p>
 <p><code>get_all_children()</code> recursively collects all descendant
 GO terms for a given parent term. Useful for building gene sets from
 broad ontology categories.</p>
-<div class="sourceCode" id="cb94"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb94-1"><a href="#cb94-1" tabindex="-1"></a><span class="co"># Get all children of &quot;response to oxidative stress&quot; (GO:0006979)</span></span>
-<span id="cb94-2"><a href="#cb94-2" tabindex="-1"></a>children <span class="ot">&lt;-</span> <span class="fu">get_all_children</span>(<span class="st">&quot;GO:0006979&quot;</span>)</span>
-<span id="cb94-3"><a href="#cb94-3" tabindex="-1"></a><span class="fu">length</span>(children)</span>
-<span id="cb94-4"><a href="#cb94-4" tabindex="-1"></a><span class="co">#&gt; [1] 47</span></span>
-<span id="cb94-5"><a href="#cb94-5" tabindex="-1"></a></span>
-<span id="cb94-6"><a href="#cb94-6" tabindex="-1"></a><span class="co"># Use with a GO annotation database to collect relevant genes</span></span>
-<span id="cb94-7"><a href="#cb94-7" tabindex="-1"></a><span class="fu">library</span>(org.Mm.eg.db)</span>
-<span id="cb94-8"><a href="#cb94-8" tabindex="-1"></a>genes_in_terms <span class="ot">&lt;-</span> AnnotationDbi<span class="sc">::</span><span class="fu">select</span>(</span>
-<span id="cb94-9"><a href="#cb94-9" tabindex="-1"></a>  org.Mm.eg.db,</span>
-<span id="cb94-10"><a href="#cb94-10" tabindex="-1"></a>  <span class="at">keys    =</span> children,</span>
-<span id="cb94-11"><a href="#cb94-11" tabindex="-1"></a>  <span class="at">columns =</span> <span class="fu">c</span>(<span class="st">&quot;SYMBOL&quot;</span>),</span>
-<span id="cb94-12"><a href="#cb94-12" tabindex="-1"></a>  <span class="at">keytype =</span> <span class="st">&quot;GO&quot;</span></span>
-<span id="cb94-13"><a href="#cb94-13" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb102"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb102-1"><a href="#cb102-1" tabindex="-1"></a><span class="co"># Get all children of &quot;response to oxidative stress&quot; (GO:0006979)</span></span>
+<span id="cb102-2"><a href="#cb102-2" tabindex="-1"></a>children <span class="ot">&lt;-</span> <span class="fu">get_all_children</span>(<span class="st">&quot;GO:0006979&quot;</span>)</span>
+<span id="cb102-3"><a href="#cb102-3" tabindex="-1"></a><span class="fu">length</span>(children)</span>
+<span id="cb102-4"><a href="#cb102-4" tabindex="-1"></a><span class="co">#&gt; [1] 47</span></span>
+<span id="cb102-5"><a href="#cb102-5" tabindex="-1"></a></span>
+<span id="cb102-6"><a href="#cb102-6" tabindex="-1"></a><span class="co"># Use with a GO annotation database to collect relevant genes</span></span>
+<span id="cb102-7"><a href="#cb102-7" tabindex="-1"></a><span class="fu">library</span>(org.Mm.eg.db)</span>
+<span id="cb102-8"><a href="#cb102-8" tabindex="-1"></a>genes_in_terms <span class="ot">&lt;-</span> AnnotationDbi<span class="sc">::</span><span class="fu">select</span>(</span>
+<span id="cb102-9"><a href="#cb102-9" tabindex="-1"></a>  org.Mm.eg.db,</span>
+<span id="cb102-10"><a href="#cb102-10" tabindex="-1"></a>  <span class="at">keys    =</span> children,</span>
+<span id="cb102-11"><a href="#cb102-11" tabindex="-1"></a>  <span class="at">columns =</span> <span class="fu">c</span>(<span class="st">&quot;SYMBOL&quot;</span>),</span>
+<span id="cb102-12"><a href="#cb102-12" tabindex="-1"></a>  <span class="at">keytype =</span> <span class="st">&quot;GO&quot;</span></span>
+<span id="cb102-13"><a href="#cb102-13" tabindex="-1"></a>)</span></code></pre></div>
 <hr />
 </div>
 </div>
+<div id="single-cell-gene-set-enrichment-runsinglecellgsea-fetchgenesets-runpathwayenrichment" class="section level2">
+<h2>17. Single-Cell Gene Set Enrichment —
+<code>RunSingleCellGSEA()</code> / <code>FetchGeneSets()</code> /
+<code>RunPathwayEnrichment()</code></h2>
+<p><code>PseudobulkDE()</code> + <code>RunPathwayEnrichment()</code>
+(§6.1 + below) is the statistically correct way to test gene sets across
+conditions – but it needs &gt;= 2 independent samples per condition,
+since pseudobulk aggregation is what makes the test respect biological
+replicates. <code>RunSingleCellGSEA()</code> instead scores every cell
+for every gene set (via <code>UCell</code> or <code>AUCell</code>) and
+tests the per-cell score distributions directly – works even with a
+single animal per condition, where pseudobulk literally can’t run at
+all. The tradeoff is real: cells from the same sample aren’t independent
+observations, so this is more liberal than <code>PseudobulkDE()</code>’s
+test. Prefer <code>PseudobulkDE()</code> whenever you have &gt;= 2
+samples per condition.</p>
+<div class="sourceCode" id="cb103"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb103-1"><a href="#cb103-1" tabindex="-1"></a><span class="co"># species is always required when using `collection` -- never guessed, since</span></span>
+<span id="cb103-2"><a href="#cb103-2" tabindex="-1"></a><span class="co"># gene symbol casing alone can&#39;t reliably distinguish some species (mouse vs. rat)</span></span>
+<span id="cb103-3"><a href="#cb103-3" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">RunSingleCellGSEA</span>(</span>
+<span id="cb103-4"><a href="#cb103-4" tabindex="-1"></a>  integrated,</span>
+<span id="cb103-5"><a href="#cb103-5" tabindex="-1"></a>  <span class="at">collection    =</span> <span class="st">&quot;hallmark&quot;</span>,</span>
+<span id="cb103-6"><a href="#cb103-6" tabindex="-1"></a>  <span class="at">species       =</span> <span class="st">&quot;Mus musculus&quot;</span>,</span>
+<span id="cb103-7"><a href="#cb103-7" tabindex="-1"></a>  <span class="at">condition_col =</span> <span class="st">&quot;treatment&quot;</span>,</span>
+<span id="cb103-8"><a href="#cb103-8" tabindex="-1"></a>  <span class="at">ident_1       =</span> <span class="st">&quot;drug&quot;</span>,</span>
+<span id="cb103-9"><a href="#cb103-9" tabindex="-1"></a>  <span class="at">ident_2       =</span> <span class="st">&quot;vehicle&quot;</span></span>
+<span id="cb103-10"><a href="#cb103-10" tabindex="-1"></a>)</span>
+<span id="cb103-11"><a href="#cb103-11" tabindex="-1"></a>integrated<span class="sc">@</span>misc<span class="sc">$</span>sc_gsea<span class="sc">$</span>results</span>
+<span id="cb103-12"><a href="#cb103-12" tabindex="-1"></a>integrated<span class="sc">@</span>misc<span class="sc">$</span>sc_gsea<span class="sc">$</span>plot</span>
+<span id="cb103-13"><a href="#cb103-13" tabindex="-1"></a></span>
+<span id="cb103-14"><a href="#cb103-14" tabindex="-1"></a><span class="co"># Per-cluster one-vs-rest instead of a two-group contrast</span></span>
+<span id="cb103-15"><a href="#cb103-15" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">RunSingleCellGSEA</span>(integrated, <span class="at">collection =</span> <span class="st">&quot;go_bp&quot;</span>,</span>
+<span id="cb103-16"><a href="#cb103-16" tabindex="-1"></a>                                <span class="at">species =</span> <span class="st">&quot;Mus musculus&quot;</span>,</span>
+<span id="cb103-17"><a href="#cb103-17" tabindex="-1"></a>                                <span class="at">cluster_col =</span> <span class="st">&quot;seurat_clusters&quot;</span>)</span></code></pre></div>
+<p><code>FetchGeneSets()</code> is the companion utility both this
+function and <code>RunPathwayEnrichment()</code> use internally to fetch
+named collections (<code>&quot;hallmark&quot;</code>, <code>&quot;go_bp&quot;</code>,
+<code>&quot;go_mf&quot;</code>, <code>&quot;kegg&quot;</code>, <code>&quot;reactome&quot;</code>, and
+others – see <code>?FetchGeneSets</code>) via <code>msigdbr</code> or
+directly from <code>GO.db</code>/<code>org.*.eg.db</code>
+(<code>source = &quot;godb&quot;</code>, useful for GO terms when you don’t want
+the rest of MSigDB). Call it yourself if you want the gene sets outside
+either wrapper function:</p>
+<div class="sourceCode" id="cb104"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb104-1"><a href="#cb104-1" tabindex="-1"></a>gene_sets <span class="ot">&lt;-</span> <span class="fu">FetchGeneSets</span>(<span class="st">&quot;reactome&quot;</span>, <span class="at">species =</span> <span class="st">&quot;Mus musculus&quot;</span>)</span></code></pre></div>
+<p>For bulk/pseudobulk-level enrichment instead of per-cell,
+<code>RunPathwayEnrichment()</code> takes a <code>PseudobulkDE()</code>
+(or <code>FindMarkers()</code>) results table and runs
+<code>fgsea</code> (rank-based, uses the whole table) or
+<code>enrichR</code> (hypergeometric against Enrichr’s hosted libraries,
+needs internet):</p>
+<div class="sourceCode" id="cb105"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb105-1"><a href="#cb105-1" tabindex="-1"></a>de <span class="ot">&lt;-</span> <span class="fu">PseudobulkDE</span>(integrated, <span class="at">sample_col =</span> <span class="st">&quot;orig.ident&quot;</span>, <span class="at">condition_col =</span> <span class="st">&quot;treatment&quot;</span>,</span>
+<span id="cb105-2"><a href="#cb105-2" tabindex="-1"></a>                   <span class="at">ident_1 =</span> <span class="st">&quot;drug&quot;</span>, <span class="at">ident_2 =</span> <span class="st">&quot;vehicle&quot;</span>)</span>
+<span id="cb105-3"><a href="#cb105-3" tabindex="-1"></a>pe <span class="ot">&lt;-</span> <span class="fu">RunPathwayEnrichment</span>(de, <span class="at">collection =</span> <span class="st">&quot;hallmark&quot;</span>, <span class="at">species =</span> <span class="st">&quot;Mus musculus&quot;</span>)</span>
+<span id="cb105-4"><a href="#cb105-4" tabindex="-1"></a>pe<span class="sc">$</span>plot</span></code></pre></div>
+<hr />
+</div>
+<div id="copy-number-and-clonal-analysis-infercnvwrapper-runnumbat" class="section level2">
+<h2>18. Copy-Number and Clonal Analysis — <code>InferCNVWrapper()</code>
+/ <code>RunNumbat()</code></h2>
+<p><code>InferCNVWrapper()</code> wraps <code>copyKAT</code> to infer
+per-cell copy-number profiles and call aneuploid (likely malignant)
+vs. diploid (likely normal) cells directly from expression counts – no
+matched normal/tumor pair needed, just cells you’re confident are normal
+to anchor the baseline:</p>
+<div class="sourceCode" id="cb106"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb106-1"><a href="#cb106-1" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">InferCNVWrapper</span>(integrated,</span>
+<span id="cb106-2"><a href="#cb106-2" tabindex="-1"></a>                              <span class="at">normal_cells =</span> <span class="fu">colnames</span>(integrated)[integrated<span class="sc">$</span>cell_type <span class="sc">==</span> <span class="st">&quot;T cell&quot;</span>])</span>
+<span id="cb106-3"><a href="#cb106-3" tabindex="-1"></a><span class="fu">table</span>(integrated<span class="sc">$</span>copykat_call)</span>
+<span id="cb106-4"><a href="#cb106-4" tabindex="-1"></a><span class="fu">DimPlot</span>(integrated, <span class="at">group.by =</span> <span class="st">&quot;copykat_call&quot;</span>)</span></code></pre></div>
+<p><code>RunNumbat()</code> goes further – allele-specific copy-number
+calling (catches copy-neutral LOH expression alone can’t see) plus a
+reconstructed clonal phylogeny. Its allele-counting/phasing step
+(<code>bcftools</code> + <code>eagle2</code> against a 1000 Genomes
+reference panel) is external and can’t run from inside R – run
+<code>pileup_and_phase.R</code> yourself per numbat’s own instructions
+first, then pass its output in:</p>
+<div class="sourceCode" id="cb107"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb107-1"><a href="#cb107-1" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">RunNumbat</span>(integrated, <span class="at">allele_df =</span> allele_df,   <span class="co"># from pileup_and_phase.R</span></span>
+<span id="cb107-2"><a href="#cb107-2" tabindex="-1"></a>                        <span class="at">normal_cells =</span> <span class="fu">colnames</span>(integrated)[integrated<span class="sc">$</span>cell_type <span class="sc">==</span> <span class="st">&quot;T cell&quot;</span>])</span>
+<span id="cb107-3"><a href="#cb107-3" tabindex="-1"></a>integrated<span class="sc">@</span>misc<span class="sc">$</span>numbat<span class="sc">$</span>nb<span class="sc">$</span><span class="fu">plot_phylo_heatmap</span>()</span>
+<span id="cb107-4"><a href="#cb107-4" tabindex="-1"></a><span class="fu">table</span>(integrated<span class="sc">$</span>numbat_clone)</span></code></pre></div>
+<hr />
+</div>
+<div id="hashtag-demultiplexing-demultiplexhashtags" class="section level2">
+<h2>19. Hashtag Demultiplexing — <code>DemultiplexHashtags()</code></h2>
+<p>Wraps <code>Seurat::HTODemux()</code>/<code>MULTIseqDemux()</code>
+and standardizes either backend’s output into the same
+<code>hash_call</code>/<code>hash_global</code> metadata columns
+(<code>Singlet</code>/<code>Doublet</code>/<code>Negative</code>), with
+an optional ridge plot for QC:</p>
+<div class="sourceCode" id="cb108"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb108-1"><a href="#cb108-1" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">DemultiplexHashtags</span>(integrated, <span class="at">method =</span> <span class="st">&quot;HTODemux&quot;</span>,</span>
+<span id="cb108-2"><a href="#cb108-2" tabindex="-1"></a>                                  <span class="at">remove_negative =</span> <span class="cn">TRUE</span>, <span class="at">remove_doublets =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb108-3"><a href="#cb108-3" tabindex="-1"></a><span class="fu">table</span>(integrated<span class="sc">$</span>hash_global)</span>
+<span id="cb108-4"><a href="#cb108-4" tabindex="-1"></a>integrated<span class="sc">@</span>misc<span class="sc">$</span>hashtag_qc_plot</span></code></pre></div>
+<hr />
+</div>
+<div id="one-shot-clustering-pipeline-runstandardpipeline" class="section level2">
+<h2>20. One-Shot Clustering Pipeline —
+<code>RunStandardPipeline()</code></h2>
+<p>For a standard workflow with no unusual steps, orchestrates normalize
+-&gt; <code>FindVariableFeatures()</code> -&gt; <code>ScaleData()</code>
+-&gt; <code>RunPCA()</code> -&gt; optional integration (Harmony/CCA)
+-&gt; <code>FindNeighbors()</code> -&gt; <code>FindClusters()</code>
+-&gt; optional <code>RunUMAP()</code> in one call, optionally hooking
+into <code>SaveWithProvenance()</code> (§15.1) at the end:</p>
+<div class="sourceCode" id="cb109"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb109-1"><a href="#cb109-1" tabindex="-1"></a>integrated <span class="ot">&lt;-</span> <span class="fu">RunStandardPipeline</span>(integrated,</span>
+<span id="cb109-2"><a href="#cb109-2" tabindex="-1"></a>                                  <span class="at">integration_method =</span> <span class="st">&quot;harmony&quot;</span>,</span>
+<span id="cb109-3"><a href="#cb109-3" tabindex="-1"></a>                                  <span class="at">batch_col          =</span> <span class="st">&quot;orig.ident&quot;</span>,</span>
+<span id="cb109-4"><a href="#cb109-4" tabindex="-1"></a>                                  <span class="at">cluster_resolution =</span> <span class="fl">0.8</span>,</span>
+<span id="cb109-5"><a href="#cb109-5" tabindex="-1"></a>                                  <span class="at">save_provenance    =</span> <span class="st">&quot;results/pbmc_clustered.rds&quot;</span>)</span></code></pre></div>
+<p>Reach for the individual steps directly (§3 onward) when your
+workflow needs something this one-shot version doesn’t expose – it’s a
+convenience for the common case, not a replacement for understanding
+what each step does.</p>
+<hr />
+</div>
 <div id="tips-and-common-pitfalls" class="section level2">
-<h2>17. Tips and Common Pitfalls</h2>
+<h2>21. Tips and Common Pitfalls</h2>
 <p><strong>Read the <code>?docs</code>.</strong> Every function has
 documented parameters beyond what is shown here. Defaults are sensible
 but the knobs are worth knowing about — especially
@@ -2512,8 +2795,8 @@ dominates the MAD estimate and the cutoffs are too tight.</p>
 <hr />
 </div>
 <div id="session-info" class="section level2">
-<h2>18. Session Info</h2>
-<div class="sourceCode" id="cb95"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb95-1"><a href="#cb95-1" tabindex="-1"></a><span class="fu">sessionInfo</span>()</span></code></pre></div>
+<h2>22. Session Info</h2>
+<div class="sourceCode" id="cb110"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb110-1"><a href="#cb110-1" tabindex="-1"></a><span class="fu">sessionInfo</span>()</span></code></pre></div>
 <p>Expected key packages and versions:</p>
 <table>
 <thead>

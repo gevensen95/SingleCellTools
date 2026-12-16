@@ -21,7 +21,8 @@ vignette: >
 1. [How this package thinks about QC](#1-how-this-package-thinks-about-qc)
 2. [Look before you filter](#2-look-before-you-filter)
    - 2.1 [`PlotQCMetrics()` — the 30-second look](#21-plotqcmetrics--the-30-second-look)
-   - 2.2 [`GenerateQCReport()` — the real report](#22-generateqcreport--the-real-report)
+   - 2.2 [`AddQCMetrics()` — compute the metrics first](#22-addqcmetrics--compute-the-metrics-first)
+   - 2.3 [`GenerateQCReport()` — the real report](#23-generateqcreport--the-real-report)
 3. [Choosing cutoffs](#3-choosing-cutoffs)
 4. [`ApplyQCFilters()` — applying them](#4-applyqcfilters--applying-them)
 5. [`QCComparePlots()` — did the filter do what you meant?](#5-qccompareplots--did-the-filter-do-what-you-meant)
@@ -91,7 +92,44 @@ PlotQCMetrics(obj,
               ncol     = 3)
 ```
 
-### 2.2 `GenerateQCReport()` — the real report
+### 2.2 `AddQCMetrics()` — compute the metrics first
+
+Optional, but it changes what you can do with the report's output. The
+report derives several per-cell metrics while it renders — `log10GenesPerUMI`,
+`pct_counts_in_top_N`, `percent.blank`, `transcripts_per_volume`,
+`neighbor_distance` — and writes suggested cutoffs for all of them into the
+sidecar CSV. Until now it never wrote the *columns* back onto the object, so
+`ApplyQCFilters()` reached them and said `metric 'percent.blank' not in
+metadata; skipping`. Running this first puts the columns in `meta.data`, and
+those cutoffs become ones you can actually apply.
+
+```{r, eval=FALSE}
+objs <- AddQCMetrics(objs)                        # autodetects
+objs <- AddQCMetrics(objs, platform = "snRNA")    # or say what it is
+```
+
+Detection reads the data, not the assay name: an assay called `"RNA"` on a
+Xenium object is still recognised as a segmented spatial panel, because blank
+probes are found by a regex over feature names and the geometry from the
+coordinates. `platform` is for what detection genuinely can't settle:
+
+- **Nuclei vs whole cells.** Nothing in the data distinguishes them, and it
+  changes how you read `percent.mt` — a nuclei prep should be near zero, so
+  a high value means cytoplasmic carryover, not dying cells.
+- **A panel whose control probes were already stripped**, which then looks
+  like a very small whole-transcriptome experiment.
+- **Grid vs segmented geometry** when no volume column survived.
+
+It also picks the mitochondrial pattern that matches your features. The
+loaders default to `"^mt-"` — lowercase, mouse — and `PercentageFeatureSet()`
+is case-sensitive, so **human data run through that default gets
+`percent.mt` of exactly zero for every cell, silently.** `AddQCMetrics()`
+detects the naming, says which pattern it used, and skips the metric
+entirely (rather than writing zeros) when there are no mitochondrial genes
+to measure. Re-running is safe: existing columns are left alone unless
+`overwrite = TRUE`.
+
+### 2.3 `GenerateQCReport()` — the real report
 
 Renders a standalone HTML report and, crucially, writes a **sidecar CSV** of
 suggested per-sample, per-metric cutoffs next to it

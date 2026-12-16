@@ -345,6 +345,14 @@
 #'   metric in the existing violin/density/cutoffs sections (not a separate
 #'   report section) -- set to FALSE to skip it.
 #' @return Invisibly, the absolute path of the rendered report.
+#' @seealso \code{\link{AddQCMetrics}}, which computes the derived metrics
+#'   above and writes them onto the object. Worth running first: the
+#'   derived metrics are otherwise computed into this function's working
+#'   copy and never written back, so the sidecar CSV names columns that do
+#'   not exist in \code{meta.data} and \code{\link{ApplyQCFilters}} skips
+#'   each one with \code{metric '<name>' not in metadata; skipping}. Any of
+#'   these columns found on the object is used as-is and not recomputed.
+#'   \code{\link{ApplyQCFilters}} applies the cutoffs this report suggests.
 #' @export
 GenerateQCReport <- function(obj,
                              output_file      = "qc_report.html",
@@ -423,62 +431,10 @@ GenerateQCReport <- function(obj,
   # peaks (top expressed genes, the complexity/novelty score, pseudobulk
   # correlation) -- everything else (violins, cutoffs, summary table) is
   # metric-name-agnostic and applies to ATAC's own QC columns unchanged.
-  .is_chromatin_assay <- function(o, a) {
-    if (is.null(a) || is.na(a)) return(FALSE)
-    inherits(tryCatch(o[[a]], error = function(e) NULL), "ChromatinAssay")
-  }
-
-  # Which assay counts are read from, and whether the object also carries a
-  # peak assay alongside. Deciding this from DefaultAssay alone was wrong for
-  # a multiome: an object with DefaultAssay = "ATAC" has perfectly good RNA
-  # counts sitting in another assay, yet every gene-indexed section (top
-  # expressed genes, the complexity score, the pseudobulk correlation
-  # heatmap) was skipped as though it were a pure ATAC object. `is_atac` now
-  # means "no gene-indexed assay is available here", not "the default assay
-  # happens to be peaks".
-  #
-  # Deliberately conservative: an explicit `assay` wins outright, and the
-  # default assay is used whenever it is gene-indexed -- so an ordinary RNA,
-  # SCT or spatial object resolves exactly as before, including keeping SCT
-  # as the counts source when SCT is the default. Only a default that is
-  # itself a ChromatinAssay triggers the search for a gene-indexed assay
-  # elsewhere in the object, which is precisely the case that was broken.
-  .resolve_assays <- function(o, assay) {
-    av      <- tryCatch(as.character(SeuratObject::Assays(o)),
-                        error = function(e) character(0))
-    default <- if (!is.null(assay)) assay else
-      tryCatch(Seurat::DefaultAssay(o), error = function(e) NA_character_)
-    chrom <- if (length(av))
-      vapply(av, function(x) .is_chromatin_assay(o, x), logical(1)) else logical(0)
-    atac_assay <- if (any(chrom)) av[chrom][1] else NA_character_
-
-    if (!is.null(default) && !is.na(default) && !.is_chromatin_assay(o, default)) {
-      return(list(gene = default, atac = atac_assay,
-                  counts_from = default, is_atac = FALSE))
-    }
-    # A user who explicitly asked for the peak assay gets the peak assay.
-    if (!is.null(assay)) {
-      return(list(gene = NA_character_, atac = atac_assay,
-                  counts_from = assay, is_atac = TRUE))
-    }
-    gene_pool <- if (length(av)) av[!chrom] else character(0)
-    if (length(gene_pool)) {
-      pref <- intersect(c("RNA", "Spatial", "Xenium"), gene_pool)
-      g    <- if (length(pref)) pref[1] else gene_pool[1]
-      return(list(gene = g, atac = atac_assay, counts_from = g, is_atac = FALSE))
-    }
-    list(gene = NA_character_, atac = atac_assay,
-         counts_from = default, is_atac = TRUE)
-  }
-
-  # Feature count of the assay counts were actually read from. `nrow(obj)`
-  # reports the DEFAULT assay, which on a multiome with an ATAC default is a
-  # peak count being labelled "Genes detected".
-  .assay_nrow <- function(o, a) {
-    n <- tryCatch(nrow(o[[a]]), error = function(e) NULL)
-    if (is.null(n) || !length(n)) n <- tryCatch(nrow(o), error = function(e) NA_real_)
-    as.numeric(n)[1]
-  }
+  # Assay resolution (.is_chromatin_assay / .resolve_assays / .assay_nrow)
+  # lives in R/qc-assay-utils.R so AddQCMetrics() resolves assays exactly
+  # the same way this does -- the two must agree on which assay counts come
+  # from, and on whether an object is gene-indexed, peak-indexed or both.
 
   if (inherits(obj, "Seurat")) {
     src_obj <- obj
@@ -610,6 +566,27 @@ GenerateQCReport <- function(obj,
   ambient_rna_metrics <- c("decontx_contamination", "soupx_contamination")
   ambient_rna_metrics_present <- intersect(ambient_rna_metrics, all_cols)
   resolved <- unique(c(resolved, ambient_rna_metrics_present))
+
+  # Metrics \code{\link{AddQCMetrics}} may already have written onto the
+  # object, auto-surfaced the same zero-argument way as the ATAC and
+  # ambient-RNA columns above. This matters beyond saving the recomputation:
+  # these metrics used to be derived into this function's working copy and
+  # never written back, so the sidecar CSV named columns that did not exist
+  # on the object and ApplyQCFilters() skipped every one of them. When the
+  # column is present it rides through the violin, density, summary and
+  # cutoff sections like any other metric -- and the cutoff it produces is
+  # one that can actually be applied. Each derivation below is skipped for a
+  # metric already resolved here, so nothing is computed twice.
+  qc_derived_metrics <- c("log10GenesPerUMI",
+                          sprintf("pct_counts_in_top_%d", top_n_genes),
+                          "percent.blank", "transcripts_per_volume",
+                          "neighbor_distance")
+  qc_derived_present <- intersect(qc_derived_metrics, all_cols)
+  if (length(qc_derived_present)) {
+    message("--- Using precomputed QC metric(s) from the object: ",
+            paste(qc_derived_present, collapse = ", "), " ---")
+  }
+  resolved <- unique(c(resolved, qc_derived_present))
 
   if (!identical(resolved, metadata_cols)) {
     message("Resolved metadata_cols to: ",
@@ -786,7 +763,8 @@ GenerateQCReport <- function(obj,
   # rides along in the existing violin, density, and cutoffs sections with
   # no template changes; not run through the log-skew transform above since
   # a ratio in (0, 1] has no heavy tail to correct for.
-  if (isTRUE(complexity_score) && !is.null(scatter_df)) {
+  if (isTRUE(complexity_score) && !is.null(scatter_df) &&
+      !("log10GenesPerUMI" %in% metadata_cols)) {
     # ATAC rows excluded up front -- "genes detected per UMI" has no
     # equivalent low-quality-droplet interpretation for "peaks per fragment",
     # so this score isn't computed for them at all (not just hidden).
@@ -853,7 +831,11 @@ GenerateQCReport <- function(obj,
       length(blank_feats), paste(utils::head(blank_feats, 3), collapse = ", ")))
     message("    Reported below as 'percent.blank'. They also contribute to ",
             "nCount and to everything computed from it.")
-    blank_long <- do.call(rbind, lapply(samples, function(s) {
+    # Only the per-cell rate is skipped when the object already carries it;
+    # the limit-of-detection table below is a different statistic and is
+    # computed either way.
+    blank_long <- if ("percent.blank" %in% metadata_cols) NULL else
+      do.call(rbind, lapply(samples, function(s) {
       if (is.null(s$counts)) return(NULL)
       rows <- grep(blank_re, rownames(s$counts), ignore.case = TRUE)
       if (!length(rows)) return(NULL)
@@ -865,7 +847,7 @@ GenerateQCReport <- function(obj,
                  metric = "percent.blank",
                  value  = 100 * as.numeric(bl[ok]) / as.numeric(tot[ok]),
                  stringsAsFactors = FALSE)
-    }))
+      }))
     if (!is.null(blank_long) && nrow(blank_long)) {
       put_cell_metric("percent.blank", blank_long$sample, blank_long$cell,
                       blank_long$value)
@@ -906,6 +888,7 @@ GenerateQCReport <- function(obj,
   # perfectly normal -- this finds under-filled cells, not merges. The
   # nCount-vs-volume scatter is what shows those.
   if (!is.na(vol_col) && !is.null(scatter_df) &&
+      !("transcripts_per_volume" %in% metadata_cols) &&
       any(is.finite(scatter_df$volume))) {
     ok <- is.finite(scatter_df$nCount) & is.finite(scatter_df$volume) &
       scatter_df$volume > 0 & !scatter_df$is_atac
@@ -937,7 +920,8 @@ GenerateQCReport <- function(obj,
   # samples are excluded: "share of fragments in the top twenty peaks" has no
   # comparable reading.
   topn_metric <- sprintf("pct_counts_in_top_%d", top_n_genes)
-  topn_long <- do.call(rbind, lapply(samples, function(s) {
+  topn_long <- if (topn_metric %in% metadata_cols) NULL else
+    do.call(rbind, lapply(samples, function(s) {
     if (isTRUE(s$is_atac) || is.null(s$counts) || !nrow(s$counts)) return(NULL)
     fr <- .qc_top_count_fraction(s$counts, top_n_genes)
     if (is.null(fr)) return(NULL)
@@ -1102,7 +1086,8 @@ GenerateQCReport <- function(obj,
   neighbor_grid <- FALSE
   neighbor_modal_share <- NA_real_
   if (!is.null(spatial_df)) {
-    nn_d <- .qc_neighbor_distance(spatial_df, k = 6)
+    nn_d <- if ("neighbor_distance" %in% metadata_cols) NULL else
+      .qc_neighbor_distance(spatial_df, k = 6)
     if (!is.null(nn_d) && any(is.finite(nn_d))) {
       spatial_df$neighbor_distance <- nn_d
       spatial_extra <- c(spatial_extra, "neighbor_distance")

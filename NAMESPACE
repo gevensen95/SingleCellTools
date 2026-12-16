@@ -2,6 +2,7 @@
 
 S3method(print,CellSuiteSummary)
 export(AddGenePositivity)
+export(AddQCMetrics)
 export(AlignSpatialSamples)
 export(AnnotateClusters)
 export(AnnotatePeaks)

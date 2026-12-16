@@ -392,3 +392,13 @@ segmentation mask as the counts, so a cell merged with its neighbour has
 roughly double of both and the ratio looks normal -- that failure shows
 up in the nCount-vs-volume scatter instead.
 }
+\seealso{
+\code{\link{AddQCMetrics}}, which computes the derived metrics
+above and writes them onto the object. Worth running first: the
+derived metrics are otherwise computed into this function's working
+copy and never written back, so the sidecar CSV names columns that do
+not exist in \code{meta.data} and \code{\link{ApplyQCFilters}} skips
+each one with \code{metric '<name>' not in metadata; skipping}. Any of
+these columns found on the object is used as-is and not recomputed.
+\code{\link{ApplyQCFilters}} applies the cutoffs this report suggests.
+}

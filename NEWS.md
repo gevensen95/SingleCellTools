@@ -2,6 +2,42 @@
 
 ## New functions
 
+- `AddQCMetrics()` computes every QC metric `GenerateQCReport()` uses and
+  writes them onto the object, which closes a gap that made several of the
+  report's suggested cutoffs unusable. The report derived
+  `log10GenesPerUMI`, `pct_counts_in_top_N`, `percent.blank`,
+  `transcripts_per_volume` and `neighbor_distance` into its own working copy
+  and never wrote them back, so the sidecar CSV named columns that did not
+  exist in `meta.data` and `ApplyQCFilters()` skipped each one with
+  `metric '<name>' not in metadata; skipping`. Run this first and those
+  cutoffs apply; the metrics also become available to `PlotQCMetrics()`,
+  `QCComparePlots()`, clustering and anything else reading `meta.data`.
+
+  Detection keys off the data — the assay's class, whether images are
+  attached, the feature names, the column names — and not off what the assay
+  is called, so an assay named `"RNA"` on a Xenium object is still detected
+  as a segmented spatial panel. `platform` (`"auto"` by default, or one of
+  `"scRNA"`, `"snRNA"`, `"snATAC"`, `"multiome"`, `"visium"`, `"visium_hd"`,
+  `"xenium"`, `"merscope"`, `"cosmx"`, `"parse"`) is for the cases detection
+  genuinely cannot settle: nuclei versus whole cells, which nothing in the
+  data distinguishes and which changes how `percent.mt` reads; a panel whose
+  control probes were already stripped; and grid versus segmented geometry
+  when no volume column survived. It resolves two independent axes — what
+  the assay counts, and the geometry — because a single "modality" cannot
+  express either a spatial RNA experiment or a multiome. A platform name
+  never overrules what the data demonstrably is: gene- versus peak-indexed
+  is read off the assay's class.
+
+  It is also species-aware, which fixes a quiet footgun. The
+  `Create*Objects()` loaders all default to `mt_pattern = "^mt-"`, and
+  `PercentageFeatureSet()` is case-sensitive, so human data run through that
+  default gets `percent.mt` of exactly zero for every cell with nothing
+  saying so. `AddQCMetrics()` picks the pattern matching the object's own
+  feature names and reports which it chose; when no mitochondrial genes are
+  present at all — a targeted panel, say — it skips the metric and says so
+  rather than writing a column of zeros. Re-running is safe: an existing
+  column is left alone unless `overwrite = TRUE`.
+
 - `SplitSections()` splits each spatial FOV into its separate tissue
   sections (for slides with several serial sections per region). Pieces are
   found by DBSCAN on cell centroids with a density-adaptive radius; debris
@@ -201,6 +237,18 @@
   healthy RNA and no ATAC passes every single-assay cutoff there is -- and
   the header reports "Multiome" rather than "RNA" or "ATAC", which also
   fixes the summary tile that reported a peak count as "Genes detected".
+
+- `GenerateQCReport()` now uses the derived metrics already on the object
+  instead of recomputing them. Any of `log10GenesPerUMI`,
+  `pct_counts_in_top_N`, `percent.blank`, `transcripts_per_volume` or
+  `neighbor_distance` found in `meta.data` is auto-surfaced the same
+  zero-argument way the ATAC and ambient-RNA columns already were, and the
+  matching derivation is skipped. Existing calls are unaffected — nothing
+  computes twice, and nothing changes if the columns aren't there — but
+  running `AddQCMetrics()` first now means the sidecar CSV names columns
+  `ApplyQCFilters()` can actually find. The assay-resolution helpers moved
+  from local closures inside `GenerateQCReport()` to package internals
+  (`R/qc-assay-utils.R`) so both functions resolve assays identically.
 
 - `GenerateQCReport()`'s automatic log10 transform now runs after every
   derived metric has been computed, rather than only over `metadata_cols`.
