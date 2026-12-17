@@ -38,41 +38,49 @@
   rather than writing a column of zeros. Re-running is safe: an existing
   column is left alone unless `overwrite = TRUE`.
 
-- `detect_tissue_folds()` finds tissue folds and the cells inside them,
-  joining `detect_fov_edges()` and `detect_tissue_holes()` with the same
-  output shape: `fold_layer` (0 single thickness, 1 fold core, 2 the margin
-  where it tapers back), plus a continuous `fold_ratio`.
+- Tissue-fold detection was built for this release and **removed before it
+  shipped** — both `detect_tissue_folds()` and the `GenerateQCReport()`
+  section that displayed its output. It does not work and cannot be made to
+  from this kind of data. Recorded here so nobody rebuilds it.
 
-  A fold puts two layers of tissue where there should be one, so it is
-  found by estimating how much tissue is actually in each neighbourhood —
-  the summed volume of the neighbouring cells over the area they occupy,
-  which has units of length and is an apparent thickness. A fold roughly
-  doubles it. **Deliberately not cell density**, which cannot tell a fold
-  from genuinely dense anatomy: a granule layer or packed grey matter is
-  many *small* cells, so areal density is high but the tissue present is
-  unremarkable. On synthetic sections a planted fold reads 2.01× while a
-  region of equal areal density made of half-sized cells reads 1.08× and is
-  correctly left alone — though a density-based detector would have flagged
-  it.
+  The idea was that a fold puts two layers of tissue where there should be
+  one, so summed cell volume over the area the cells occupy — an apparent
+  thickness — should roughly double. Tested against four MERSCOPE sections
+  independently confirmed as folded, it flagged 9–22% of the cells in
+  *every one* of 35 sections, ranked the four confirmed folds 1st, 10th,
+  17th and 27th, and separated sections kept as good from sections excluded
+  as damaged at p = 0.81. On a clean synthetic section with no fold in it at
+  all, the shipped threshold still flagged 10% of cells: the cutoff sat at
+  the 74th–89th percentile of each section's own distribution, so it was a
+  quantile wearing a physical unit.
 
-  The statistic also survives either way segmentation resolves a fold,
-  which isn't knowable in advance: if the two layers come back as separate
-  cells, density doubles and per-cell volume is normal; if segmentation
-  merges across z, density is normal and volume doubles. Their product
-  doubles either way. Measured across 36 real MERSCOPE sections, apparent
-  thickness varied by only 7.5% section to section and was uncorrelated
-  with sequencing depth (rho -0.13), so a fold's ~100% local deviation
-  stands well clear of the baseline.
+  Five further approaches were tried against the same confirmed folds. The
+  reasons they fail are properties of the data, not of the statistics:
 
-  Needs a per-cell volume, so segmentation-based platforms only (Xenium,
-  MERSCOPE, CosMx) — Visium and Visium HD have fixed-size spots and the
-  function says so rather than returning zeros that look like a clean
-  result. Neighbourhoods and the normalising median are taken within one
-  section (`section_col`, default `"section_id"`), never across the gap
-  between serial sections on a slide. **Every call is a candidate, not a
-  verdict**: the threshold is relative with no ground truth behind it, and
-  a tight cluster of genuinely large cells will trip it, which is why
-  `fold_ratio` is written alongside the label — map it and look.
+  - **Cell geometry.** Vizgen's `cell_boundaries.parquet` stores one outline
+    per cell replicated across every z-plane — 203,536 rows for 25,442
+    cells, eight planes each, byte-identical. The segmentation is 2D, so
+    per-cell `volume` is footprint area times a constant. Worse,
+    segmentation *partitions* the imaging plane: two stacked sheets cannot
+    return overlapping cells, so the doubled areal coverage that defines a
+    fold is destroyed before any statistic can see it.
+  - **Stain intensity and cell shape.** DAPI, PolyT, solidity and anisotropy
+    each separated nothing. Vizgen's `solidity` is degenerate regardless
+    (IQR/median 0.011).
+  - **Transcript z-profile.** Pre-segmentation `global_z` showed no taper to
+    exploit; every statistic came out at AUC 0.48–0.52 against four
+    same-slide controls.
+  - **Image texture, single plane.** Regions marked as folded are genuinely
+    hazier (local contrast 0.058 against 0.172), but the same statistic
+    fires as hard on sections called good.
+  - **Depth from focus.** The DAPI stack never brackets best focus: contrast
+    rises monotonically to the top plane in all five sections while the
+    local mean stays flat, which is the signature of pure defocus. With no
+    interior focus peak there is nothing to count.
+
+  Detecting a fold needs the raw image stack imaged through best focus, not
+  a cell table. Folds are identified by eye from the DAPI mosaic, and that
+  judgement is currently better than anything measured.
 
 - `SplitSections()` splits each spatial FOV into its separate tissue
   sections (for slides with several serial sections per region). Pieces are

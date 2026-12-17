@@ -644,12 +644,12 @@ test_that(".qc_layer_map accepts section tags without disturbing the rings", {
   skip_if_not_installed("ggplot2")
   df <- rbind(.sec_fixture("slideA", paste0("slideA_s", 1:3)),
               .sec_fixture("slideB", paste0("slideB_s", 1:2)))
-  df$qc_fold_layer <- 0L
-  df$qc_fold_layer[df$qc_section == "slideA_s2"] <- 1L
+  df$qc_edge_layer <- 0L
+  df$qc_edge_layer[df$qc_section == "slideA_s2"] <- 1L
   lab <- .qc_section_labels(df, "image")
 
-  bare <- .qc_layer_map(df, "qc_fold_layer", "Fold layer")
-  tagged <- .qc_layer_map(df, "qc_fold_layer", "Fold layer",
+  bare <- .qc_layer_map(df, "qc_edge_layer", "Edge ring")
+  tagged <- .qc_layer_map(df, "qc_edge_layer", "Edge ring",
                           labels = lab, label_facet = "image")
   expect_s3_class(bare, "ggplot")
   expect_s3_class(tagged, "ggplot")

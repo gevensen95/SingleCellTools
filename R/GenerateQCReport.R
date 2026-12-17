@@ -274,11 +274,6 @@
 #'   \code{\link{detect_fov_edges}} (0 = interior, 1 = outermost ring,
 #'   2 = next ring, ...). Default \code{"edge_layer"}, that function's
 #'   default \code{label_col}. \code{NULL} skips the section.
-#' @param fold_col Metadata column holding fold labels, as written by
-#'   \code{\link{detect_tissue_folds}} (0 = single thickness, 1 = fold
-#'   core, 2 = margin). Default \code{"fold_layer"}. \code{NULL} skips the
-#'   section. Folded spots join the edge and hole spots in the
-#'   survive-every-filter table.
 #' @param hole_col Metadata column holding hole rings, as written by
 #'   \code{\link{detect_tissue_holes}} (0 = not next to a hole, 1 = ring
 #'   bordering a hole, ...). Default \code{"hole_layer"}. \code{NULL} skips
@@ -388,7 +383,6 @@ GenerateQCReport <- function(obj,
                              doublet_col      = "doublet_finder",
                              edge_col         = "edge_layer",
                              hole_col         = "hole_layer",
-                             fold_col         = "fold_layer",
                              top_n_genes      = 20,
                              mad_multiplier   = 3,
                              atac_aware_cutoffs = TRUE,
@@ -1021,12 +1015,9 @@ GenerateQCReport <- function(obj,
   # flagged, 1 = first ring, 2 = second ring, ...
   edge_summary <- .qc_layer_summary(samples, edge_col, "edge")
   hole_summary <- .qc_layer_summary(samples, hole_col, "hole")
-  fold_summary <- .qc_layer_summary(samples, fold_col, "fold")
-  keep_summary <- .qc_keep_summary(samples, edge_col, hole_col, fold_col)
+  keep_summary <- .qc_keep_summary(samples, edge_col, hole_col)
   edge_msg <- if (is.null(edge_col)) "Skipped (edge_col = NULL)." else
     sprintf("No '%s' column in any sample. Run detect_fov_edges() to add it (or set edge_col).", edge_col)
-  fold_msg <- if (is.null(fold_col)) "Skipped (fold_col = NULL)." else
-    sprintf("No %s column in any sample. Run detect_tissue_folds() to add it (or set fold_col).", fold_col)
   hole_msg <- if (is.null(hole_col)) "Skipped (hole_col = NULL)." else
     sprintf("No '%s' column in any sample. Run detect_tissue_holes() to add it (or set hole_col).", hole_col)
 
@@ -1088,8 +1079,8 @@ GenerateQCReport <- function(obj,
         }
         # Edge/hole rings under fixed names (NA when the sample lacks the
         # column) so rbind() across samples always sees the same columns.
-        for (lc in list(c("qc_edge_layer", edge_col), c("qc_hole_layer", hole_col),
-                        c("qc_fold_layer", fold_col))) {
+        for (lc in list(c("qc_edge_layer", edge_col),
+                        c("qc_hole_layer", hole_col))) {
           has <- length(lc) == 2 && lc[2] %in% colnames(s$md)
           coords[[lc[1]]] <- if (has) suppressWarnings(as.integer(s$md[coords$cell, lc[2]])) else NA_integer_
         }
@@ -1470,8 +1461,6 @@ GenerateQCReport <- function(obj,
     .lmap("qc_edge_layer", "Edge ring")
   hole_map <- if (!is.null(hole_summary) && !is.null(spatial_df))
     .lmap("qc_hole_layer", "Hole ring")
-  fold_map <- if (!is.null(fold_summary) && !is.null(spatial_df))
-    .lmap("qc_fold_layer", "Fold layer")
 
   # ---- Report chrome: modality, version, timestamp -----------------------
   # Small facts the report prints in its header strip and KPI row. Computed
@@ -1516,10 +1505,6 @@ GenerateQCReport <- function(obj,
     doublet_summary    = doublet_summary,
     edge_summary       = edge_summary,
     hole_summary       = hole_summary,
-    fold_summary       = fold_summary,
-    fold_msg           = fold_msg,
-    fold_col           = fold_col,
-    fold_map           = fold_map,
     keep_summary       = keep_summary,
     edge_msg           = edge_msg,
     hole_msg           = hole_msg,
@@ -2199,34 +2184,9 @@ GenerateQCReport <- function(obj,
     "if (!is.null(b$hole_map)) print(b$hole_map)",
     "```",
     "",
-    "## Tissue folds",
-    "",
-    paste("Where the section folded over on itself, from",
-          "`detect_tissue_folds()`: 0 = single thickness, 1 = fold core,",
-          "2 = the margin where it tapers back. Found by how much tissue",
-          "sits in each neighbourhood -- summed cell volume over area, an",
-          "apparent thickness -- which roughly doubles in a fold.",
-          "Deliberately not cell density, which cannot tell a fold from a",
-          "genuinely dense region: dense anatomy is many *small* cells, so",
-          "the tissue present is unchanged. Every call is a candidate",
-          "rather than a verdict -- map `fold_ratio` and look before",
-          "trusting one."),
-    "",
-    "```{r folds, results='asis'}",
-    "if (is.null(b$fold_summary)) {",
-    "  skipnote(b$fold_msg)",
-    "} else {",
-    "  kable_html(b$fold_summary)",
-    "}",
-    "```",
-    "",
-    sprintf("```{r folds_map, fig.height=%.1f}", spatial_fig_h),
-    "if (!is.null(b$fold_map)) print(b$fold_map)",
-    "```",
-    "",
     "```{r keep, results='asis'}",
     "if (!is.null(b$keep_summary)) {",
-    "  cols <- Filter(Negate(is.null), list(b$edge_col, b$hole_col, b$fold_col))",
+    "  cols <- Filter(Negate(is.null), list(b$edge_col, b$hole_col))",
     "  cat(sprintf('<p><b>Spots kept if every spatial filter is applied</b> (%s)</p>',",
     "              paste(sprintf('%s == 0', vapply(cols, esc, character(1))),",
     "                    collapse = ' and ')))",

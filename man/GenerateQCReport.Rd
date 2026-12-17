@@ -14,7 +14,6 @@ GenerateQCReport(
   doublet_col = "doublet_finder",
   edge_col = "edge_layer",
   hole_col = "hole_layer",
-  fold_col = "fold_layer",
   top_n_genes = 20,
   mad_multiplier = 3,
   atac_aware_cutoffs = TRUE,
@@ -65,12 +64,6 @@ default \code{label_col}. \code{NULL} skips the section.}
 \code{\link{detect_tissue_holes}} (0 = not next to a hole, 1 = ring
 bordering a hole, ...). Default \code{"hole_layer"}. \code{NULL} skips
 the section.}
-
-\item{fold_col}{Metadata column holding fold labels, as written by
-\code{\link{detect_tissue_folds}} (0 = single thickness, 1 = fold
-core, 2 = margin). Default \code{"fold_layer"}. \code{NULL} skips the
-section. Folded spots join the edge and hole spots in the
-survive-every-filter table.}
 
 \item{top_n_genes}{Number of top-expressed genes per sample to display.
 Default 20. Also sets the N in the derived per-cell
